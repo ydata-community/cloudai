@@ -131,13 +131,20 @@ public class RunService {
                     Path dst = att.resolve(Storage.safe(f.getFileName()));
                     Files.copy(storage.abs(f.getStoragePath()), dst, StandardCopyOption.REPLACE_EXISTING);
                     msg.append("\n- attachments/").append(dst.getFileName()).append(" (").append(f.getMimeType()).append(")");
-                    if (f.getSessionId() == null) {
-                        f.setSessionId(s.getId());
+                    if (f.getSessionId() == null || f.getAgentId() == null) {
+                        if (f.getSessionId() == null) f.setSessionId(s.getId());
+                        if (f.getAgentId() == null) f.setAgentId(s.getAgentId());
                         fileMapper.updateById(f);
                     }
                 }
             }
 
+            // 调试会话始终跟随已保存的最新版本：改完配置（如解绑 Hook、改提示词）无需重置调试面板
+            if ("debug".equals(s.getSource()) && !Objects.equals(s.getAgentVersion(), agent.getVersion())) {
+                s.setAgentVersion(agent.getVersion());
+                sessionMapper.update(null, new LambdaUpdateWrapper<ChatSession>().eq(ChatSession::getId, s.getId())
+                        .set(ChatSession::getAgentVersion, agent.getVersion()));
+            }
             // 构造执行器 payload（模型/工具/Skills/记忆/SubAgents/环境变量），失败直接报错给用户
             JsonNode cfg = resolver.config(agent, s.getAgentVersion());
             ObjectNode payload = resolver.resolve(agent, cfg, s.getModelRef(), 0);
@@ -406,6 +413,8 @@ public class RunService {
             f.setDirPath(storage.rel(dir));
             f.setStoragePath(storage.rel(dst));
             f.setSessionId(sessionId);
+            ChatSession owner = sessionMapper.selectById(sessionId);
+            if (owner != null) f.setAgentId(owner.getAgentId());
             f.setVersion((int) prev + 1);
             fileMapper.insert(f);
             SessionEvent e = newEvent(sessionId, null, "status", "artifact");

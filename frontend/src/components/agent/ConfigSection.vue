@@ -36,10 +36,7 @@ const open = ref(props.defaultOpen)
 .sec-count { font-size: 11.5px; color: var(--sec-ico); font-family: var(--mono); }
 .add { width: 24px; height: 24px; }
 .sec-body { padding: 12px 14px 14px; }
-.tone-purple { --sec-bg: color-mix(in srgb, var(--purple-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--purple-soft); --sec-ico: var(--purple-text); }
-.tone-orange { --sec-bg: color-mix(in srgb, var(--orange-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--orange-soft); --sec-ico: var(--orange-text); }
-.tone-blue { --sec-bg: color-mix(in srgb, var(--primary-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--primary-soft); --sec-ico: var(--primary-text); }
-.tone-cyan { --sec-bg: color-mix(in srgb, var(--cyan-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--cyan-soft); --sec-ico: var(--cyan-text); }
-.tone-green { --sec-bg: color-mix(in srgb, var(--green-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--green-soft); --sec-ico: var(--green-text); }
+/* 页面整体只用配色里的两种颜色：各分区不再用不同的颜色区分，统一跟随主色 */
+.tone-purple, .tone-orange, .tone-blue, .tone-cyan, .tone-green { --sec-bg: color-mix(in srgb, var(--primary-soft) 55%, var(--bg-elev)); --sec-ico-bg: var(--primary-soft); --sec-ico: var(--primary-text); }
 .tone-gray { --sec-bg: var(--bg-muted); --sec-ico-bg: var(--bg-hover); --sec-ico: var(--text-2); }
 </style>

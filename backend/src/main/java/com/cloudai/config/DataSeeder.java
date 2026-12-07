@@ -30,6 +30,7 @@ public class DataSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        migrate();
         seedRole("owner", "所有者", "空间所有者，拥有全部权限", Perm.ownerPerms());
         seedRole("admin", "管理员", "管理空间资源与成员", Perm.adminPerms());
         seedRole("member", "成员", "可创建和使用 Agent 等资源", Perm.memberPerms());
@@ -60,6 +61,31 @@ public class DataSeeder implements ApplicationRunner {
             Files.createDirectories(props.dataRoot().resolve(d));
         }
         log.info("CloudAI data dir: {}", props.dataRoot());
+    }
+
+    /**
+     * 存量库升级：schema.sql 只有 CREATE TABLE IF NOT EXISTS，已存在的表不会自动加列，
+     * 这里按 information_schema 判断后补列（MySQL 8.0 不支持 ADD COLUMN IF NOT EXISTS），可重复执行。
+     */
+    private void migrate() {
+        if (addColumn("file_info", "agent_id", "VARCHAR(36) NULL COMMENT '所属 Agent（文件中心按 Agent 筛选；会话删除后仍保留）' AFTER session_id")) {
+            jdbc.execute("ALTER TABLE file_info ADD KEY idx_space_agent (space_id, agent_id)");
+        }
+        // 历史文件按所属会话回填 Agent
+        int filled = jdbc.update("UPDATE file_info f JOIN chat_session s ON f.session_id = s.id SET f.agent_id = s.agent_id WHERE f.agent_id IS NULL");
+        if (filled > 0) log.info("file_info.agent_id backfilled: {}", filled);
+        addColumn("schedule_task", "merge_session_id", "VARCHAR(36) NULL COMMENT 'Agent 选择「所有沟通放入同一个对话」时复用的会话' AFTER last_run_at");
+        addColumn("sys_user", "ui_prefs", "TEXT NULL COMMENT '外观设置（主题、配色、导航，JSON）' AFTER avatar");
+    }
+
+    private boolean addColumn(String table, String column, String definition) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
+                Integer.class, table, column);
+        if (n != null && n > 0) return false;
+        jdbc.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+        log.info("schema migrated: {}.{} added", table, column);
+        return true;
     }
 
     private void seedRole(String code, String name, String desc, Set<String> perms) {

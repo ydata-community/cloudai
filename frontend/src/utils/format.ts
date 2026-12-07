@@ -117,12 +117,20 @@ export async function copyText(text: string) {
   }
 }
 
-/** 头像底色：按字符串稳定取色 */
-const PALETTE = ['#10b981', '#f97316', '#3b82f6', '#8b5cf6', '#ec4899', '#06b6d4', '#eab308', '#ef4444', '#14b8a6', '#6366f1']
+/**
+ * 头像底色：按字符串稳定取主色的一档深浅（页面整体只用配色里的两种颜色，不再给每个名字配不同的颜色）。
+ * 返回的是 CSS 颜色表达式，文字颜色配 var(--on-primary)
+ */
+export const AVATAR_SHADES = [
+  'var(--primary)',
+  'color-mix(in srgb, var(--primary) 88%, #000)',
+  'color-mix(in srgb, var(--primary) 76%, #000)',
+  'color-mix(in srgb, var(--primary) 64%, #000)',
+]
 export function colorOf(s: string) {
   let h = 0
   for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
-  return PALETTE[h % PALETTE.length]
+  return AVATAR_SHADES[h % AVATAR_SHADES.length]
 }
 
 export function initials(s: string, n = 1) {

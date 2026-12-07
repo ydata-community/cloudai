@@ -191,13 +191,29 @@ public class AgentResolver {
         env.forEach(envNode::put);
         p.set("env", envNode);
 
-        // Hooks
+        // Hooks：始终以 Agent「当前」的绑定为准，而不是会话创建时固定的历史版本。
+        // 否则解绑并保存后，已有会话 / 调试面板 / 固定版本的定时任务仍会按旧版本继续执行已解绑的 Hook。
+        JsonNode live = agent.getConfig() == null ? cfg : agent.getConfig();
         ArrayNode hooks = Json.arr();
-        for (JsonNode hid : cfg.path("hooks")) {
-            Hook h = hookMapper.selectById(hid.asLong());
+        Set<Long> seenHooks = new HashSet<>();
+        for (JsonNode hid : live.path("hooks")) {
+            long id = hid.asLong(0);
+            if (id <= 0 || !seenHooks.add(id)) continue;
+            Hook h = hookMapper.selectById(id);
             if (h != null && spaceId.equals(h.getSpaceId())) hooks.add(Json.obj().put("name", h.getName()).set("config", h.getConfig()));
         }
         p.set("hooks", hooks);
+
+        // 代码块：用户在编排配置里编写的 Python 脚本，执行器落盘到工作区并注册为工具
+        ArrayNode blocks = Json.arr();
+        for (JsonNode b : cfg.path("codeBlocks")) {
+            String name = b.path("name").asText("");
+            if (!b.path("enabled").asBoolean(true) || !name.matches(AgentService.CODE_BLOCK_NAME) || b.path("code").asText("").isBlank()) continue;
+            blocks.add(Json.obj().put("name", name).put("description", b.path("description").asText(""))
+                    .put("language", "python").put("code", b.path("code").asText())
+                    .put("timeout", Math.max(5, Math.min(600, b.path("timeout").asInt(60)))));
+        }
+        p.set("code_blocks", blocks);
 
         p.set("metadata", cfg.path("metadata").isArray() ? cfg.get("metadata") : Json.arr());
         return p;

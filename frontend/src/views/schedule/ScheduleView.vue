@@ -91,7 +91,14 @@ watch(onlyUnfinished, () => runsOf.value && loadRuns())
                 <span class="tag tag-round" :class="t.enabled ? 'tag-green' : ''">{{ t.enabled ? '已开启' : '已暂停' }}</span>
               </div>
             </td>
-            <td><div>{{ t.agentName }}</div><div class="cell-sub">{{ t.agentVersion ? `v${t.agentVersion}` : 'latest' }}</div></td>
+            <td>
+              <div>{{ t.agentName }}</div>
+              <div class="cell-sub row" style="gap: 6px">
+                <span>{{ t.agentVersion ? `v${t.agentVersion}` : 'latest' }}</span>
+                <button v-if="t.sessionMode === 'merge' && t.mergeSessionId" class="tag tag-blue tag-round mode-tag" title="所有执行都续写在同一个对话里，点击查看" @click="router.push(`/sessions/${t.mergeSessionId}`)">合并对话</button>
+                <span v-else class="tag tag-round mode-tag" :class="t.sessionMode === 'merge' ? 'tag-blue' : ''" :title="t.sessionMode === 'merge' ? '所有执行都续写在同一个对话里（首次执行后生成）' : '每次执行新建一个对话'">{{ t.sessionMode === 'merge' ? '合并对话' : '独立对话' }}</span>
+              </div>
+            </td>
             <td class="small">{{ t.creator }}</td>
             <td><div class="mono small">{{ t.cron }}</div><div class="tiny muted">{{ t.timezone }}</div></td>
             <td class="small">{{ t.enabled ? fmtTime(t.nextFireAt) : '—' }}</td>
@@ -144,4 +151,7 @@ watch(onlyUnfinished, () => runsOf.value && loadRuns())
 
 <style scoped>
 .st { min-width: 70px; justify-content: center; }
+.mode-tag { height: 18px; font-size: 11px; padding: 0 7px; }
+button.mode-tag { cursor: pointer; border: none; }
+button.mode-tag:hover { text-decoration: underline; }
 </style>

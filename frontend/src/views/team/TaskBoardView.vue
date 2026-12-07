@@ -328,7 +328,7 @@ const statusIcon = (st: string) => ({ done: CheckCircle2, failed: XCircle, runni
 .col-h { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .tcard { background: var(--bg-elev); border: 1px solid var(--border); border-left: 3px solid; border-radius: 10px; padding: 10px; margin-bottom: 8px; }
 .tc-ico { width: 13px; height: 13px; }
-.tree-pane { display: flex; border: 1px solid var(--border); border-radius: 12px; margin-top: 14px; height: calc(100vh - 230px); overflow: hidden; background: var(--bg-elev); }
+.tree-pane { display: flex; border: 1px solid var(--border); border-radius: 12px; margin-top: 14px; height: calc(100vh - var(--topbar-h) - 186px); overflow: hidden; background: var(--bg-elev); }
 .roles-side { width: 260px; border-right: 1px solid var(--border); overflow: auto; }
 .ra { display: flex; gap: 10px; padding: 10px 12px; align-items: flex-start; }
 .ra-tag { width: 28px; height: 22px; border-radius: 6px; background: var(--primary-soft); color: var(--primary-text); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; }

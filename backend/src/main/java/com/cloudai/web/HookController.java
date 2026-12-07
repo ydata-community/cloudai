@@ -7,8 +7,11 @@ import com.cloudai.auth.UserContext;
 import com.cloudai.common.BizException;
 import com.cloudai.common.Json;
 import com.cloudai.common.R;
+import com.cloudai.entity.Agent;
 import com.cloudai.entity.PluginEntities.Hook;
+import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.HookMapper;
+import com.cloudai.service.AgentService;
 import com.cloudai.service.SpaceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Data;
@@ -23,6 +26,8 @@ import java.util.*;
 @RequiredArgsConstructor
 public class HookController {
     private final HookMapper mapper;
+    private final AgentMapper agentMapper;
+    private final AgentService agentService;
     private final SpaceService spaceService;
 
     static final Set<String> EVENTS = Set.of("PreCompact", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure");
@@ -96,9 +101,39 @@ public class HookController {
 
     @DeleteMapping("/{id}")
     @RequirePerm(Perm.PLUGIN_EDIT)
-    public R<Void> delete(@PathVariable Long id) {
-        mapper.deleteById(load(id).getId());
-        return R.ok();
+    public R<Map<String, Object>> delete(@PathVariable Long id) {
+        Hook h = load(id);
+        // 先从所有绑定它的 Agent 里解绑（各生成一个新版本），避免配置里残留已删除的 Hook id
+        List<Agent> bound = agentService.agentsBoundToHook(h.getSpaceId(), h.getId());
+        for (Agent a : bound) agentService.unbindHook(a, h.getId(), UserContext.userId(), h.getName());
+        mapper.deleteById(h.getId());
+        return R.ok(Map.of("unbound", bound.size()));
+    }
+
+    /** 当前绑定了该 Hook 的 Agent */
+    @GetMapping("/{id}/agents")
+    @RequirePerm(Perm.PLUGIN_VIEW)
+    public R<List<Map<String, Object>>> agents(@PathVariable Long id) {
+        Hook h = load(id);
+        return R.ok(agentService.agentsBoundToHook(h.getSpaceId(), h.getId()).stream().map(a -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", a.getId());
+            m.put("name", a.getName());
+            m.put("avatar", a.getAvatar());
+            m.put("version", a.getVersion());
+            return m;
+        }).toList());
+    }
+
+    /** 从某个 Agent 上解绑该 Hook：保存为 Agent 的新版本，对已有会话同样立即生效 */
+    @DeleteMapping("/{id}/agents/{agentId}")
+    @RequirePerm(Perm.AGENT_EDIT)
+    public R<Map<String, Object>> unbind(@PathVariable Long id, @PathVariable String agentId) {
+        Hook h = load(id);
+        Agent a = agentMapper.selectById(agentId);
+        if (a == null || !h.getSpaceId().equals(a.getSpaceId())) throw BizException.notFound("Agent");
+        agentService.unbindHook(a, h.getId(), UserContext.userId(), h.getName());
+        return R.ok(Map.of("agentId", a.getId(), "version", a.getVersion()));
     }
 
     private void validate(Req req) {

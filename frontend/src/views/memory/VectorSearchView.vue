@@ -59,7 +59,7 @@ const fileName = (p: string) => p.split('/').pop()
     <div class="page-head">
       <div>
         <div class="eyebrow">VECTOR RETRIEVAL</div>
-        <h1 class="page-title" style="font-size: 26px">向量库查询</h1>
+        <h1 class="page-title" style="font-size: calc(26px * var(--font-scale, 1))">向量库查询</h1>
         <div class="page-sub">使用 BGE 语义向量检索当前工作空间的知识，并查看召回结果。</div>
       </div>
       <span class="pill" :class="{ bad: status && !status.ok }">
@@ -89,7 +89,7 @@ const fileName = (p: string) => p.split('/').pop()
 
     <section class="card res">
       <div class="row" style="justify-content: space-between; margin-bottom: 14px">
-        <div><div class="eyebrow">RESULTS</div><div class="section-title" style="font-size: 18px">召回段落</div></div>
+        <div><div class="eyebrow">RESULTS</div><div class="section-title" style="font-size: calc(18px * var(--font-scale, 1))">召回段落</div></div>
         <span v-if="results" class="tag tag-round">{{ results.length }} 条 · {{ took }} ms</span>
       </div>
       <div v-if="error" class="notice notice-danger">{{ error }}</div>

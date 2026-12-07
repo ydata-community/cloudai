@@ -1,6 +1,7 @@
 package com.cloudai.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cloudai.common.BizException;
 import com.cloudai.common.Crypto;
 import com.cloudai.common.Json;
@@ -42,6 +43,7 @@ public class ScheduleService {
     private final ScheduleTaskMapper taskMapper;
     private final ScheduleRunMapper runMapper;
     private final AgentMapper agentMapper;
+    private final ChatSessionMapper sessionMapper;
     private final MessageChannelMapper channelMapper;
     private final RunService runService;
     private final ExecutorClient executor;
@@ -165,8 +167,18 @@ public class ScheduleService {
             }
             String title = t.getName() + " · " + run.getPlannedAt().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"));
             try {
-                ChatSession s = runService.createSession(agent, new RunService.SessionOptions(title, "schedule", String.valueOf(t.getId()),
-                        t.getCreatorId(), null, t.getRuntimeEnv(), t.getAgentVersion()));
+                // Agent 编排配置「定时任务 → 会话方式」：merge = 该任务的每次执行都续写在同一个对话里；split（默认）= 每次新建对话
+                boolean merge = isMergeMode(agent);
+                ChatSession s = merge ? mergedSession(t, agent) : null;
+                if (s == null) {
+                    s = runService.createSession(agent, new RunService.SessionOptions(merge ? t.getName() + " · 定时任务（合并对话）" : title,
+                            "schedule", String.valueOf(t.getId()), t.getCreatorId(), null, t.getRuntimeEnv(), t.getAgentVersion()));
+                    if (merge) {
+                        t.setMergeSessionId(s.getId());
+                        taskMapper.update(null, new LambdaUpdateWrapper<ScheduleTask>().eq(ScheduleTask::getId, t.getId())
+                                .set(ScheduleTask::getMergeSessionId, s.getId()));
+                    }
+                }
                 run.setSessionId(s.getId());
                 runMapper.updateById(run);
                 res = runService.sendAndWait(s, t.getPrompt(), "schedule", t.getCreatorId(), Duration.ofMinutes(40));
@@ -195,6 +207,33 @@ public class ScheduleService {
             taskMapper.updateById(fresh);
         }
         notifyReceivers(t, run, res);
+    }
+
+    /** 以 Agent 当前配置为准（不跟随任务固定的版本），改完保存后下一次触发即生效 */
+    public static boolean isMergeMode(Agent agent) {
+        return agent != null && agent.getConfig() != null
+                && "merge".equals(agent.getConfig().path("schedule").path("sessionMode").asText("split"));
+    }
+
+    /** 取该任务的合并对话；不存在（首次 / 已被删除 / 任务换了 Agent）时返回 null，由调用方新建 */
+    private ChatSession mergedSession(ScheduleTask t, Agent agent) {
+        if (t.getMergeSessionId() == null) return null;
+        ChatSession s = sessionMapper.selectById(t.getMergeSessionId());
+        if (s == null || !agent.getId().equals(s.getAgentId()) || !t.getSpaceId().equals(s.getSpaceId())) return null;
+        // 合并对话会持续很久：每次执行前把版本对齐到任务指定的版本（未指定则为最新），避免一直停留在创建时的旧版本
+        Integer want = t.getAgentVersion() == null ? agent.getVersion() : t.getAgentVersion();
+        String env = t.getRuntimeEnv() == null || t.getRuntimeEnv().isBlank() ? s.getRuntimeEnv() : t.getRuntimeEnv();
+        // 跟随最新版本的任务同时跟随 Agent 当前的主模型
+        String model = t.getAgentVersion() == null ? agent.getConfig().path("model").path("primary").asText(s.getModelRef()) : s.getModelRef();
+        if (model == null || model.isBlank()) model = s.getModelRef();
+        if (!want.equals(s.getAgentVersion()) || !java.util.Objects.equals(env, s.getRuntimeEnv()) || !java.util.Objects.equals(model, s.getModelRef())) {
+            s.setAgentVersion(want);
+            s.setRuntimeEnv(env);
+            s.setModelRef(model);
+            sessionMapper.update(null, new LambdaUpdateWrapper<ChatSession>().eq(ChatSession::getId, s.getId())
+                    .set(ChatSession::getAgentVersion, want).set(ChatSession::getRuntimeEnv, env).set(ChatSession::getModelRef, model));
+        }
+        return s;
     }
 
     private void notifyReceivers(ScheduleTask t, ScheduleRun run, RunService.RunResult res) {

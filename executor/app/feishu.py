@@ -155,7 +155,9 @@ def _worker(channel: dict, status_q: mp.Queue):
                 return
             sender = ev.sender.sender_id.open_id if ev.sender and ev.sender.sender_id else ""
             msg = {"chat_id": m.chat_id, "chat_type": m.chat_type, "message_id": m.message_id,
-                   "thread_id": getattr(m, "thread_id", None) or getattr(m, "root_id", None), "text": text,
+                   "thread_id": getattr(m, "thread_id", None) or getattr(m, "root_id", None),
+                   # 回复链（或话题）里第一条消息的 id：Agent 选了「每次提问拆分为独立对话」时，后端靠它把追问接回原来的会话
+                   "root_id": getattr(m, "root_id", None), "text": text,
                    "sender_id": sender, "sender_name": ""}
             threading.Thread(target=handle, args=(msg,), daemon=True).start()
         except Exception as e:

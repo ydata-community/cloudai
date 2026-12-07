@@ -9,8 +9,11 @@ import com.cloudai.common.BizException;
 import com.cloudai.common.Json;
 import com.cloudai.common.PageResult;
 import com.cloudai.common.R;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.cloudai.entity.Agent;
 import com.cloudai.entity.ChatSession;
 import com.cloudai.entity.OpsEntities.FileInfo;
+import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.ChatSessionMapper;
 import com.cloudai.mapper.Mappers.FileInfoMapper;
 import com.cloudai.service.SpaceService;
@@ -39,8 +42,12 @@ import java.util.*;
 public class FileController {
     private final FileInfoMapper mapper;
     private final ChatSessionMapper sessionMapper;
+    private final AgentMapper agentMapper;
     private final Storage storage;
     private final SpaceService spaceService;
+
+    /** 没有归属 Agent 的文件（手动上传等）在筛选里用这个值表示 */
+    static final String NO_AGENT = "none";
 
     @PostMapping
     public R<FileInfo> upload(@RequestParam("file") MultipartFile file,
@@ -56,9 +63,11 @@ public class FileController {
         }
         BizException.check(!file.isEmpty(), "文件为空");
         BizException.check(file.getSize() <= 100L * 1024 * 1024, "文件超过 100MB 限制");
+        String agentId = null;
         if (sessionId != null && !sessionId.isBlank()) {
             ChatSession s = sessionMapper.selectById(sessionId);
             BizException.check(s != null && sid.equals(s.getSpaceId()), "会话不存在");
+            agentId = s.getAgentId();
         } else sessionId = null;
         String original = Objects.requireNonNullElse(file.getOriginalFilename(), "file");
         String id = Json.uuid();
@@ -80,6 +89,7 @@ public class FileController {
         f.setDirPath(storage.rel(dir));
         f.setStoragePath(storage.rel(dst));
         f.setSessionId(sessionId);
+        f.setAgentId(agentId);
         f.setVersion(1);
         int dot = original.lastIndexOf('.');
         f.setMetadata(Json.obj().put("contentType", ct).put("ext", dot >= 0 ? original.substring(dot + 1).toLowerCase() : ""));
@@ -92,18 +102,23 @@ public class FileController {
     @RequirePerm(Perm.FILE_VIEW)
     public R<PageResult<Map<String, Object>>> list(@RequestParam(defaultValue = "session") String category,
                                                    @RequestParam(defaultValue = "all") String source,
+                                                   @RequestParam(required = false) String agentId,
                                                    @RequestParam(required = false) String q,
                                                    @RequestParam(defaultValue = "1") long page,
                                                    @RequestParam(defaultValue = "20") long size) {
         var w = new LambdaQueryWrapper<FileInfo>().eq(FileInfo::getSpaceId, UserContext.spaceId()).eq(FileInfo::getCategory, category);
         if (!"all".equals(source)) w.eq(FileInfo::getSource, source);
+        if (NO_AGENT.equals(agentId)) w.isNull(FileInfo::getAgentId);
+        else if (agentId != null && !agentId.isBlank()) w.eq(FileInfo::getAgentId, agentId);
         if (q != null && !q.isBlank()) w.and(x -> x.like(FileInfo::getName, q).or().like(FileInfo::getFileName, q));
         w.orderByDesc(FileInfo::getCreatedAt);
         Page<FileInfo> p = mapper.selectPage(new Page<>(page, size), w);
         Map<String, String> titles = new HashMap<>();
+        Map<String, Map<String, Object>> agents = new HashMap<>();
         return R.ok(PageResult.of(p, f -> {
             @SuppressWarnings("unchecked")
             Map<String, Object> m = Json.M.convertValue(f, Map.class);
+            if (f.getAgentId() != null) m.put("agent", agents.computeIfAbsent(f.getAgentId(), this::agentBrief));
             if (f.getSessionId() != null) {
                 m.put("sessionTitle", titles.computeIfAbsent(f.getSessionId(), k -> {
                     ChatSession s = sessionMapper.selectById(k);
@@ -113,6 +128,47 @@ public class FileController {
             m.put("uploader", spaceService.userBrief(f.getUploaderId()));
             return m;
         }));
+    }
+
+    /** 文件中心的 Agent 筛选项：当前分类下有文件的 Agent 及文件数（含已删除的 Agent），以及未归属 Agent 的文件数 */
+    @GetMapping("/agents")
+    @RequirePerm(Perm.FILE_VIEW)
+    public R<Map<String, Object>> agents(@RequestParam(defaultValue = "session") String category) {
+        String sid = UserContext.spaceId();
+        List<Map<String, Object>> rows = mapper.selectMaps(new QueryWrapper<FileInfo>()
+                .select("agent_id AS agentId", "COUNT(*) AS cnt")
+                .eq("space_id", sid).eq("category", category).groupBy("agent_id"));
+        List<Map<String, Object>> list = new ArrayList<>();
+        long none = 0, total = 0;
+        for (Map<String, Object> r : rows) {
+            long cnt = ((Number) r.get("cnt")).longValue();
+            total += cnt;
+            Object aid = r.get("agentId");
+            if (aid == null) {
+                none += cnt;
+                continue;
+            }
+            Map<String, Object> a = new LinkedHashMap<>(agentBrief(aid.toString()));
+            a.put("count", cnt);
+            list.add(a);
+        }
+        list.sort((x, y) -> Long.compare((Long) y.get("count"), (Long) x.get("count")));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("agents", list);
+        out.put("none", none);
+        out.put("total", total);
+        return R.ok(out);
+    }
+
+    private Map<String, Object> agentBrief(String agentId) {
+        Agent a = agentMapper.selectById(agentId);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", agentId);
+        boolean ok = a != null && UserContext.spaceId().equals(a.getSpaceId());
+        m.put("name", ok ? a.getName() : "已删除的 Agent");
+        m.put("avatar", ok ? Objects.toString(a.getAvatar(), "") : "");
+        m.put("deleted", !ok);
+        return m;
     }
 
     @GetMapping("/{id}")
@@ -165,6 +221,32 @@ public class FileController {
         Files.deleteIfExists(storage.abs(f.getStoragePath()));
         mapper.deleteById(f.getId());
         return R.ok();
+    }
+
+    /** 批量删除：不存在或不属于当前空间的文件直接跳过，磁盘文件删不掉的在结果里说明 */
+    @PostMapping("/batch-delete")
+    @RequirePerm(Perm.FILE_EDIT)
+    public R<Map<String, Object>> batchDelete(@RequestBody Map<String, List<String>> body) {
+        List<String> ids = body.getOrDefault("ids", List.of());
+        BizException.check(ids != null && !ids.isEmpty(), "请选择要删除的文件");
+        BizException.check(ids.size() <= 500, "一次最多删除 500 个文件");
+        int deleted = 0;
+        List<Map<String, String>> failed = new ArrayList<>();
+        for (String id : new LinkedHashSet<>(ids)) {
+            FileInfo f = mapper.selectById(id);
+            if (f == null || !UserContext.spaceId().equals(f.getSpaceId())) continue;
+            try {
+                Files.deleteIfExists(storage.abs(f.getStoragePath()));
+                mapper.deleteById(f.getId());
+                deleted++;
+            } catch (Exception e) {
+                failed.add(Map.of("id", id, "name", Objects.toString(f.getName(), ""), "reason", "文件删除失败"));
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deleted", deleted);
+        out.put("failed", failed);
+        return R.ok(out);
     }
 
     private FileInfo load(String id) {

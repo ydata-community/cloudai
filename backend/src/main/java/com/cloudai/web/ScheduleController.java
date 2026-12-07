@@ -54,6 +54,10 @@ public class ScheduleController {
             Map<String, Object> m = row(t);
             Agent a = agents.computeIfAbsent(t.getAgentId(), agentMapper::selectById);
             m.put("agentName", a == null ? "已删除的 Agent" : a.getName());
+            // 会话方式来自 Agent 编排配置：merge = 每次执行续写同一个对话
+            boolean merge = ScheduleService.isMergeMode(a);
+            m.put("sessionMode", merge ? "merge" : "split");
+            m.put("mergeSessionId", merge ? t.getMergeSessionId() : null);
             m.put("creator", users.computeIfAbsent(t.getCreatorId(), id -> {
                 User u = userMapper.selectById(id);
                 return u == null ? "" : u.getUsername();

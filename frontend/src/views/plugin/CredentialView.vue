@@ -57,7 +57,7 @@ const typeLabel = (t: string) => CRED_TYPES.find((x) => x.value === t)?.label ||
   <div class="page">
     <div class="page-head">
       <div>
-        <h1 class="page-title"><KeyRound style="width: 20px; color: var(--green)" /> 凭据</h1>
+        <h1 class="page-title"><KeyRound style="width: 20px; color: var(--primary)" /> 凭据</h1>
         <div class="page-sub">集中管理 API Key、AK/SK 等敏感凭证。密钥值加密存储，Agent 运行时以环境变量注入，页面不会回显原值。</div>
       </div>
       <button v-if="auth.can('plugin:edit')" class="btn btn-primary" @click="edit()"><Plus /> 新建凭据</button>
@@ -124,7 +124,7 @@ const typeLabel = (t: string) => CRED_TYPES.find((x) => x.value === t)?.label ||
 </template>
 
 <style scoped>
-.k-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--green-soft); color: var(--green-text); display: flex; align-items: center; justify-content: center; }
+.k-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--primary-soft); color: var(--primary-text); display: flex; align-items: center; justify-content: center; }
 .k-ico svg { width: 14px; height: 14px; }
 .fields { display: flex; flex-wrap: wrap; gap: 5px; }
 .fchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: var(--bg-muted); border: 1px solid var(--border); font-size: 11.5px; }

@@ -50,6 +50,8 @@ public class ChannelController {
             Agent a = agents.computeIfAbsent(c.getAgentId(), agentMapper::selectById);
             m.put("agentIdentifier", a == null ? "已删除" : a.getIdentifier());
             m.put("agentName", a == null ? "已删除" : a.getName());
+            // 会话方式在 Agent 的编排配置里选，这里带出来给列表展示
+            m.put("sessionMode", ChannelService.isSplitMode(a) ? "split" : "merge");
             return m;
         }).toList();
         return R.ok(Map.of("records", rows, "counts", counts, "active", active));
@@ -238,7 +240,11 @@ public class ChannelController {
         String key = topic && thread != null && !String.valueOf(thread).isBlank() ? chatId + "#" + thread : chatId;
         String text = String.valueOf(body.getOrDefault("text", "")).trim();
         BizException.check(!text.isEmpty(), "消息为空");
-        return R.ok(channelService.handle(c, "feishu", key, text, "飞书会话"));
+        // Agent 选了「每次提问拆分为独立对话」时用：同一条回复链 / 同一个话题里的消息算同一次提问，
+        // 用链上第一条消息标识（回复别人时飞书会带 root_id）；直接发在群里的新消息就是它自己
+        String first = firstNonBlank(body.get("root_id"), thread, body.get("message_id"));
+        String follow = first == null ? null : chatId + ChannelService.SPLIT_MARK + first;
+        return R.ok(channelService.handle(c, "feishu", key, follow, text, "飞书会话"));
     }
 
     /** Webhook：公开地址，凭 token 识别通道，同步返回 Agent 回复 */
@@ -250,8 +256,17 @@ public class ChannelController {
         Map<String, Object> b = body == null ? Map.of() : body;
         Object t = b.getOrDefault("text", b.getOrDefault("message", b.get("content")));
         BizException.check(t != null && !String.valueOf(t).isBlank(), "请求体需要 text 字段");
-        String key = String.valueOf(b.getOrDefault("sessionKey", "default"));
-        return R.ok(channelService.handle(c, "webhook", c.getId() + ":" + key, String.valueOf(t), "Webhook"));
+        // 调用方显式带了 sessionKey，就是要续写那个会话；没带时，拆分模式下每次请求都是一个新会话
+        String sessionKey = firstNonBlank(b.get("sessionKey"));
+        String chatKey = c.getId() + ":" + (sessionKey == null ? "default" : sessionKey);
+        return R.ok(channelService.handle(c, "webhook", chatKey, sessionKey == null ? null : chatKey, String.valueOf(t), "Webhook"));
+    }
+
+    private static String firstNonBlank(Object... values) {
+        for (Object v : values) {
+            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v);
+        }
+        return null;
     }
 
     private MessageChannel load(String id) {

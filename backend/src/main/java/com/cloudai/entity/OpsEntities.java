@@ -43,6 +43,8 @@ public final class OpsEntities {
         private LocalDateTime nextFireAt;
         private String lastStatus;
         private LocalDateTime lastRunAt;
+        /** Agent 配置为「所有沟通放入同一个对话」时，该任务复用的会话 */
+        private String mergeSessionId;
         private Long creatorId;
         private LocalDateTime createdAt;
         @com.baomidou.mybatisplus.annotation.TableField(fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT_UPDATE)
@@ -106,13 +108,15 @@ public final class OpsEntities {
         private String fileName;
         /** session=会话文件 artifact=产物文件 */
         private String category;
-        /** manual/chat/agent */
+        /** manual/chat/agent/summary */
         private String source;
         private Long size;
         private String mimeType;
         private String dirPath;
         private String storagePath;
         private String sessionId;
+        /** 所属 Agent：会话文件 / 产物 / 对话总结都会带上，用于文件中心按 Agent 筛选 */
+        private String agentId;
         private Integer version;
         private String shareToken;
         @TableField(typeHandler = JsonNodeTypeHandler.class)

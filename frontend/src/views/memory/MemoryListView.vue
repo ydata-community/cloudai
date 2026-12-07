@@ -145,7 +145,7 @@ async function remove(s: any) {
 .ms { overflow: hidden; display: flex; flex-direction: column; transition: box-shadow .15s; }
 .ms:hover { box-shadow: var(--shadow-md); }
 .ms.archived { opacity: .65; }
-.bar { height: 4px; background: linear-gradient(90deg, #3b82f6, #8b5cf6, #06b6d4); }
+.bar { height: 4px; background: linear-gradient(90deg, var(--primary), var(--primary-2)); }
 .ms-body { padding: 14px 16px; flex: 1; }
 .ms-ico { width: 30px; height: 30px; border-radius: 8px; background: var(--primary-soft); color: var(--primary); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .ms-ico svg { width: 15px; height: 15px; }

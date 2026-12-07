@@ -97,6 +97,10 @@ async function save() {
     saving.value = false
   }
 }
+/** 会话方式在 Agent 的编排配置里选，这里只展示 */
+function modeTip(mode: string) {
+  return (mode === 'split' ? '每次提问新建一个对话' : '同一个群（或同一个 sessionKey）的消息续写同一个对话') + '；在 Agent 编排配置的「会话方式」里修改'
+}
 const agentOptions = computed(() => agents.value.map((a) => ({ label: a.name, value: a.id, sub: a.identifier })))
 const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, ...envs.value.map((e) => ({ label: e.name, value: e.name }))])
 function copy(t: string) { copyText(t); toast.success('已复制') }
@@ -126,7 +130,7 @@ function copy(t: string) { copyText(t); toast.success('已复制') }
             <td><div class="cell-main">{{ c.name }}</div><div class="cell-sub">{{ shortId(c.id, 20) }}…</div></td>
             <td class="mono small">{{ c.appId }}</td>
             <td><span class="row small" style="gap: 6px"><Bot style="width: 14px; color: var(--text-3)" />{{ c.botName }}</span></td>
-            <td class="small" :title="c.agentName">{{ c.agentIdentifier }}</td>
+            <td class="small" :title="c.agentName">{{ c.agentIdentifier }} <span class="tag tag-round mode-tag" :class="c.sessionMode === 'merge' ? 'tag-blue' : ''" :title="modeTip(c.sessionMode)">{{ c.sessionMode === 'split' ? '独立对话' : '合并对话' }}</span></td>
             <td><span class="tag tag-round" :class="STATUS[c.status]?.t" :title="c.statusMessage || ''">{{ STATUS[c.status]?.l || c.status }}</span></td>
             <td class="small">{{ fmtTime(c.createdAt) }}</td>
             <td class="actions"><DropdownMenu v-if="canEdit" :items="menu(c)" /></td>
@@ -139,7 +143,7 @@ function copy(t: string) { copyText(t); toast.success('已复制') }
           <tr v-for="c in rows" :key="c.id">
             <td class="cell-main">{{ c.name }}</td>
             <td><div class="row" style="gap: 4px"><span class="mono small ellipsis" style="max-width: 360px">{{ webhookUrl(c) }}</span><button class="icon-btn sm" @click="copy(webhookUrl(c))"><Copy /></button></div></td>
-            <td class="small">{{ c.agentIdentifier }}</td>
+            <td class="small">{{ c.agentIdentifier }} <span class="tag tag-round mode-tag" :class="c.sessionMode === 'merge' ? 'tag-blue' : ''" :title="modeTip(c.sessionMode)">{{ c.sessionMode === 'split' ? '独立对话' : '合并对话' }}</span></td>
             <td><span class="tag tag-round" :class="STATUS[c.status]?.t">{{ STATUS[c.status]?.l }}</span></td>
             <td class="small">{{ fmtTime(c.createdAt) }}</td>
             <td class="actions"><DropdownMenu v-if="canEdit" :items="menu(c)" /></td>
@@ -178,12 +182,13 @@ function copy(t: string) { copyText(t); toast.success('已复制') }
       <pre class="code-block">curl -X POST '{{ created ? webhookUrl(created) : '' }}' \
   -H 'Content-Type: application/json' \
   -d '{"text": "帮我总结今天的告警", "sessionKey": "alert-bot"}'</pre>
-      <p class="hint" style="margin-top: 8px">同一个 sessionKey 会复用同一个会话（保留上下文）；接口同步返回 {reply, sessionId, status}。</p>
+      <p class="hint" style="margin-top: 8px">带 sessionKey 时，同一个 sessionKey 复用同一个会话（保留上下文）；不带时按 Agent 的「会话方式」决定是续写同一个会话，还是每次请求新建一个。接口同步返回 {reply, sessionId, status}。</p>
     </Modal>
   </div>
 </template>
 
 <style scoped>
+.mode-tag { height: 18px; font-size: 11px; padding: 0 7px; margin-left: 4px; }
 .settings { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
 </style>

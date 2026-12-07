@@ -16,7 +16,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
-from . import config, knowledge, llm
+from . import codeblocks, config, knowledge, llm
 from .hooks import HookRunner
 from .http_tools import call_cloudlog, call_openapi
 from .mcp import MCPClient
@@ -88,6 +88,27 @@ class Run:
                 self._register(name, desc, t.get("input_schema") or {"type": "object", "properties": {}}, None,
                                plug.get("type"), {"plugin": plug, "tool": t})
 
+        # 代码块：编排配置里编写的 Python 脚本，落盘到工作区后各自注册为一个工具
+        self.code_blocks: list[dict] = []
+        blocks = p.get("code_blocks") or []
+        if blocks:
+            try:
+                blocks = codeblocks.install(self.sb.root, blocks)
+            except OSError:
+                blocks = []
+            for b in blocks:
+                name = _tool_name(f"code_{b['name']}")
+                if name in self.tools:
+                    continue
+                desc = (b.get("description") or f"运行代码块 {b['name']}").strip()
+                desc += "\n（平台代码块 · Python 脚本，在沙箱工作目录执行；params 会作为 JSON 对象传给脚本，返回脚本输出）"
+                self._register(name, desc,
+                               {"type": "object", "properties": {
+                                   "params": {"type": "object", "description": "传给脚本的参数（JSON 对象），没有参数时可省略",
+                                              "additionalProperties": True}}},
+                               None, "codeblock", {"block": b})
+                self.code_blocks.append({"tool": name, **b})
+
         skills = p.get("skills") or []
         if skills:
             self._register("Skill", "加载一个 Skill 的完整使用说明（SKILL.md）和文件清单。在执行与该 Skill 相关的任务前先调用。",
@@ -150,6 +171,10 @@ class Run:
                     "cloudai": "cloudai-cli：可访问当前平台能力"}.get(cli.get("type"), cli.get("type"))
             env.append(f"- CLI 插件 {hint}" + (f"（{cli['label']}）" if cli.get("label") else ""))
         parts.append("\n".join(env))
+        if getattr(self, "code_blocks", None):
+            parts.append("\n# 代码块（平台预置的 Python 脚本，可直接作为工具调用）\n" + "\n".join(
+                f"- **{b['tool']}**：{_short(b.get('description') or '', 300)}（源码 {codeblocks.DIR}/{b['name']}.py）"
+                for b in self.code_blocks))
         skills = p.get("skills") or []
         if skills:
             parts.append("\n# 可用 Skills\n使用某个 Skill 前先调用 Skill 工具读取完整说明；Skill 文件目录可用 Read/Bash 访问。\n" +
@@ -336,6 +361,9 @@ class Run:
             return True, "已写入长期记忆"
         if kind == "subagent":
             return await self._delegate(args)
+        if kind == "codeblock":
+            params = args.get("params") if isinstance(args.get("params"), dict) else args
+            return await codeblocks.run_tool(self.sb, tool["meta"]["block"], params)
         return False, f"未知工具类型 {kind}"
 
     async def _artifact(self, args: dict) -> tuple[bool, str]:

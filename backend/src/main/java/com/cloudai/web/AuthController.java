@@ -1,9 +1,11 @@
 package com.cloudai.web;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cloudai.auth.TokenService;
 import com.cloudai.auth.UserContext;
 import com.cloudai.common.BizException;
+import com.cloudai.common.Json;
 import com.cloudai.common.R;
 import com.cloudai.entity.User;
 import com.cloudai.mapper.CoreMappers.UserMapper;
@@ -102,6 +104,28 @@ public class AuthController {
         }
         userMapper.updateById(u);
         return R.ok(u);
+    }
+
+    /** 外观设置（明暗、配色、导航）：跟着账号走。内容结构由前端定义，这里只限制大小 */
+    @GetMapping("/prefs")
+    @SuppressWarnings("unchecked")
+    public R<Map<String, Object>> prefs() {
+        User u = userMapper.selectById(UserContext.userId());
+        String raw = u == null ? null : u.getUiPrefs();
+        if (raw == null || raw.isBlank()) return R.ok(Map.of());
+        try {
+            return R.ok(Json.M.readValue(raw, Map.class));
+        } catch (Exception e) {
+            return R.ok(Map.of());
+        }
+    }
+
+    @PutMapping("/prefs")
+    public R<Void> savePrefs(@RequestBody Map<String, Object> body) {
+        String raw = Json.write(body == null ? Map.of() : body);
+        BizException.check(raw.length() <= 4000, "外观设置内容过大");
+        userMapper.update(null, new LambdaUpdateWrapper<User>().eq(User::getId, UserContext.userId()).set(User::getUiPrefs, raw));
+        return R.ok();
     }
 
     /** 搜索用户：用于添加成员、变更负责人 */

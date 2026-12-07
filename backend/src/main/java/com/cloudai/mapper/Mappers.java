@@ -12,6 +12,8 @@ import com.cloudai.entity.ModelEntities.ModelDef;
 import com.cloudai.entity.ModelEntities.ModelProvider;
 import com.cloudai.entity.OpsEntities.*;
 import com.cloudai.entity.PluginEntities.*;
+import com.cloudai.entity.RsiEntities.RsiRun;
+import com.cloudai.entity.RsiEntities.RsiTask;
 import com.cloudai.entity.RuntimeEntities.*;
 import org.apache.ibatis.annotations.Mapper;
 
@@ -55,4 +57,7 @@ public final class Mappers {
     @Mapper public interface EvalRunMapper extends BaseMapper<EvalRun> {}
     @Mapper public interface EvalResultMapper extends BaseMapper<EvalResult> {}
     @Mapper public interface EvalAnnotationMapper extends BaseMapper<EvalAnnotation> {}
+
+    @Mapper public interface RsiTaskMapper extends BaseMapper<RsiTask> {}
+    @Mapper public interface RsiRunMapper extends BaseMapper<RsiRun> {}
 }

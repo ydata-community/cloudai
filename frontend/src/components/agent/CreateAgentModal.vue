@@ -100,11 +100,11 @@ async function submit() {
         <div class="bold">头像</div>
         <div class="small muted">选择默认头像，或上传自定义图片。</div>
         <div class="presets">
-          <button v-for="(p, i) in PRESET_AVATARS" :key="i" class="preset" :class="{ on: form.avatar === `preset:${i}` }" @click="form.avatar = `preset:${i}`">
-            <AgentAvatar name="" :avatar="`preset:${i}`" :size="22" :radius="6" />
+          <button v-for="(p, i) in PRESET_AVATARS" :key="p.key" class="preset" :class="{ on: form.avatar === `preset:${i}` }" :title="p.name" :aria-label="p.name" @click="form.avatar = `preset:${i}`">
+            <AgentAvatar name="" :avatar="`preset:${i}`" :size="30" :radius="8" />
           </button>
-          <button class="preset" :class="{ on: !form.avatar.startsWith('preset') && !form.avatar.startsWith('data') }" @click="form.avatar = ''">
-            <AgentAvatar :name="form.name || 'A'" avatar="" :size="22" :radius="6" />
+          <button class="preset" :class="{ on: !form.avatar.startsWith('preset') && !form.avatar.startsWith('data') }" title="用名称首字" aria-label="用名称首字" @click="form.avatar = ''">
+            <AgentAvatar :name="form.name || 'A'" avatar="" :size="30" :radius="8" />
           </button>
         </div>
       </div>
@@ -144,12 +144,12 @@ async function submit() {
 <style scoped>
 .type-card { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; width: 50%; }
 .type-card.active { border-color: var(--primary); background: var(--primary-soft); }
-.tc-ico { width: 30px; height: 30px; border-radius: 8px; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.tc-ico { width: 30px; height: 30px; border-radius: 8px; background: var(--primary); color: var(--on-primary); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .tc-ico svg { width: 17px; height: 17px; }
 .ai-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; margin-bottom: 14px; }
 .avatar-box { display: flex; gap: 14px; align-items: flex-start; padding: 14px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; background: var(--bg-muted); }
-.presets { display: flex; gap: 6px; margin-top: 8px; }
-.preset { padding: 2px; border-radius: 8px; border: 2px solid transparent; background: transparent; cursor: pointer; display: flex; }
+.presets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.preset { padding: 2px; border-radius: 10px; border: 2px solid transparent; background: transparent; cursor: pointer; display: flex; }
 .preset.on { border-color: var(--primary); }
 .select-native { appearance: auto; }
 </style>

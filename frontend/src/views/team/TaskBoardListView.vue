@@ -38,7 +38,7 @@ async function archive(r: any) {
   <div class="page">
     <div class="page-head">
       <div>
-        <h1 class="page-title" style="font-size: 22px">Task Board</h1>
+        <h1 class="page-title" style="font-size: calc(22px * var(--font-scale, 1))">Task Board</h1>
         <div class="page-sub">Agent Team 运行任务列表</div>
       </div>
       <div class="page-actions">

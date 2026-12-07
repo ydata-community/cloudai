@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bot, Plus, Trash2, CheckCircle2, X } from 'lucide-vue-next'
+import { Bot, Plus, Trash2, CheckCircle2, X, MessagesSquare, Split } from 'lucide-vue-next'
 import Modal from '@/components/ui/Modal.vue'
 import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
@@ -17,6 +17,8 @@ const agents = ref<any[]>([])
 const envs = ref<any[]>([])
 const channels = ref<any[]>([])
 const versions = ref<any[]>([])
+/** 所选 Agent 在编排配置里设置的定时任务会话方式：merge=放入同一个对话 split=每次拆分 */
+const sessionMode = ref<'merge' | 'split'>('split')
 const f = ref<any>({})
 const mode = ref('hourly')
 const hour = ref(9)
@@ -47,8 +49,14 @@ watch(() => props.open, async (v) => {
 })
 watch(() => f.value.agentId, async (id) => {
   versions.value = []
+  sessionMode.value = 'split'
   if (!id) return
-  try { versions.value = (await http.get<any>(`/agents/${id}`, undefined, { silent: true })).versions || [] } catch { /* ignore */ }
+  try {
+    const a = await http.get<any>(`/agents/${id}`, undefined, { silent: true })
+    if (f.value.agentId !== id) return
+    versions.value = a.versions || []
+    sessionMode.value = a.config?.schedule?.sessionMode === 'merge' ? 'merge' : 'split'
+  } catch { /* ignore */ }
 })
 
 function parseCron(c: string, m: string) {
@@ -115,7 +123,7 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
 </script>
 
 <template>
-  <Modal :open="open" :title="task ? '编辑定时任务' : '新建定时任务'" subtitle="到点后会创建新的 Session，并把任务说明作为用户消息发送给 Agent。" width="760px" @close="emit('close')">
+  <Modal :open="open" :title="task ? '编辑定时任务' : '新建定时任务'" :subtitle="sessionMode === 'merge' ? '到点后会把任务说明作为用户消息，续写到该任务的同一个对话里。' : '到点后会创建新的 Session，并把任务说明作为用户消息发送给 Agent。'" width="760px" @close="emit('close')">
     <fieldset class="fieldset">
       <legend>基本信息</legend>
       <div class="form-row">
@@ -126,6 +134,12 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
         <div class="field"><label>版本</label><Select v-model="f.agentVersion" :options="versionOptions" /></div>
         <div class="field"><label>运行环境</label><Select v-model="f.runtimeEnv" :options="envOptions" /></div>
         <div class="field"><label>启用</label><div class="en-box"><Switch v-model="f.enabled" label="创建后启用" /></div></div>
+      </div>
+      <div v-if="f.agentId" class="mode-note">
+        <component :is="sessionMode === 'merge' ? MessagesSquare : Split" />
+        <span>会话方式：<b>{{ sessionMode === 'merge' ? '所有沟通放入同一个对话' : '每次执行拆分为独立对话' }}</b></span>
+        <span class="muted">由 Agent 编排配置决定</span>
+        <RouterLink :to="`/agents/${f.agentId}`" style="margin-left: auto" @click="emit('close')">去修改</RouterLink>
       </div>
       <div class="field"><label>任务说明</label><textarea v-model="f.prompt" class="textarea" rows="3" placeholder="写给 Agent 的任务指令，每次执行都会作为用户消息发送" /></div>
       <div class="field" style="max-width: 180px"><label>失败重试次数</label><input v-model.number="f.retryTimes" type="number" min="0" max="5" class="input" /></div>
@@ -177,6 +191,9 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
 
 <style scoped>
 .en-box { height: 34px; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.mode-note { display: flex; align-items: center; gap: 8px; padding: 9px 12px; margin-bottom: 14px; border-radius: 10px; background: var(--primary-soft); color: var(--primary-text); font-size: 12.5px; }
+.mode-note svg { width: 14px; height: 14px; flex-shrink: 0; }
+.mode-note .muted { color: inherit; opacity: .7; }
 .recv { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
 .recv .input { flex: 1; }
 .modes { display: flex; gap: 6px; margin-bottom: 14px; }
@@ -184,9 +201,9 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
 .modes button.on { background: var(--primary-soft); color: var(--primary-text); }
 .days { display: flex; gap: 4px; }
 .days button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-elev); cursor: pointer; }
-.days button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.days button.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .input.big { height: 40px; background: var(--bg-muted); font-size: 14px; }
 .next { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; font-size: 13px; flex-wrap: wrap; }
-.next svg { width: 16px; height: 16px; color: var(--green); }
+.next svg { width: 16px; height: 16px; color: var(--primary); }
 .next.bad svg { color: var(--red); }
 </style>

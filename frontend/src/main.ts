@@ -5,6 +5,7 @@ import router from './router'
 import { setUnauthorizedHandler, session } from './api/http'
 import './styles/base.css'
 import './stores/ui'
+import { followFavicon } from './utils/logoTint'
 
 const app = createApp(App)
 app.use(createPinia())
@@ -18,3 +19,4 @@ setUnauthorizedHandler(() => {
 })
 
 app.mount('#app')
+followFavicon()

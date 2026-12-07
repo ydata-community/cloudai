@@ -22,7 +22,10 @@ export const hookApi = {
   get: (id: number) => http.get<any>(`/hooks/${id}`),
   create: (data: any) => http.post<any>('/hooks', data),
   update: (id: number, data: any) => http.put<any>(`/hooks/${id}`, data),
-  remove: (id: number) => http.del(`/hooks/${id}`),
+  remove: (id: number) => http.del<{ unbound: number }>(`/hooks/${id}`),
+  /** 当前绑定了该 Hook 的 Agent */
+  agents: (id: number) => http.get<{ id: string; name: string; avatar?: string; version: number }[]>(`/hooks/${id}/agents`),
+  unbind: (id: number, agentId: string) => http.del<{ agentId: string; version: number }>(`/hooks/${id}/agents/${agentId}`),
 }
 
 export const SKILL_CATEGORIES = ['数据分析', '自动化', '运维诊断', '研发工具', '知识问答', '其他']

@@ -14,8 +14,8 @@ const zoom = ref(1)
 
 const LANES = [
   { key: 'input', label: 'Input', color: 'var(--primary)' },
-  { key: 'model', label: 'Model', color: 'var(--purple)' },
-  { key: 'tool', label: 'Tools', color: 'var(--orange)' },
+  { key: 'model', label: 'Model', color: 'color-mix(in srgb, var(--primary) 55%, transparent)' },
+  { key: 'tool', label: 'Tools', color: 'var(--text-3)' },
 ] as const
 
 function lane(ev: SessionEvent) {
@@ -179,7 +179,7 @@ function pretty(s?: string) {
 .ev-line { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; font-size: 12.5px; }
 .ev-line:hover { background: var(--bg-hover); }
 .ev-type { width: 52px; flex-shrink: 0; text-align: center; font-size: 10.5px; font-weight: 700; padding: 2px 0; border-radius: 5px; font-family: var(--mono); background: var(--bg-muted); color: var(--text-3); }
-.ev-type.tool { background: var(--orange-soft); color: var(--orange-text); }
+.ev-type.tool { background: var(--bg-hover); color: var(--text-2); }
 .ev-type.agent { background: var(--purple-soft); color: var(--purple-text); }
 .ev-type.input { background: var(--primary-soft); color: var(--primary-text); }
 .ev-type.error { background: var(--red-soft); color: var(--red-text); }

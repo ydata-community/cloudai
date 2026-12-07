@@ -117,7 +117,7 @@ function shareLink() {
 .art-item { width: 100%; display: flex; gap: 8px; padding: 9px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; cursor: pointer; text-align: left; margin-bottom: 4px; }
 .art-item:hover { background: var(--bg-hover); }
 .art-item.active { background: var(--primary-soft); border-color: var(--primary-soft-2); }
-.ai-ico { width: 15px; height: 15px; color: var(--green); flex-shrink: 0; margin-top: 2px; }
+.ai-ico { width: 15px; height: 15px; color: var(--primary); flex-shrink: 0; margin-top: 2px; }
 .ai-ico.img { color: var(--primary); }
 .ai-main { min-width: 0; flex: 1; }
 .ai-name { font-size: 12.5px; font-weight: 600; }

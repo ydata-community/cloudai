@@ -12,3 +12,4 @@ deploy/.env
 .DS_Store
 .idea/
 .vscode/
+deploy/*.local.env
