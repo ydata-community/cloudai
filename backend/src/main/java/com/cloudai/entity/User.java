@@ -19,6 +19,9 @@ public class User {
     @JsonIgnore
     private String passwordHash;
     private String avatar;
+    /** 外观设置（主题、配色、导航，JSON）；只通过 /api/auth/prefs 读写，不随用户信息一起返回 */
+    @JsonIgnore
+    private String uiPrefs;
     private Boolean isAdmin;
     private String status;
     private LocalDateTime lastLoginAt;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Webhook, Plus, Info, Trash2, ChevronRight, Save, Loader2 } from 'lucide-vue-next'
+import { ArrowLeft, Webhook, Plus, Info, Trash2, ChevronRight, Save, Loader2, X, Bot } from 'lucide-vue-next'
 import { hookApi } from '@/api/skill'
 import { useAuth } from '@/stores/auth'
 import Select from '@/components/ui/Select.vue'
@@ -78,10 +78,32 @@ async function save() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `删除 Hook「${cur.value.name}」？`, message: '已绑定该 Hook 的 Agent 将不再执行它。', danger: true, okText: '删除' }))) return
-  await hookApi.remove(cur.value.id)
+  const n = bound.value.length
+  if (!(await confirm({ title: `删除 Hook「${cur.value.name}」？`, message: n ? `当前有 ${n} 个 Agent 绑定了它，删除时会自动解绑（各保存一个新版本）。` : '当前没有 Agent 绑定该 Hook。', danger: true, okText: '删除' }))) return
+  const r = await hookApi.remove(cur.value.id)
+  toast.success(r?.unbound ? `已删除，并从 ${r.unbound} 个 Agent 解绑` : '已删除')
   await load()
   cur.value = list.value[0] ? normalize(list.value[0]) : blank()
+}
+
+// ---------------- 绑定关系：以 Agent 当前配置为准 ----------------
+const bound = ref<{ id: string; name: string; version: number }[]>([])
+async function loadBound() {
+  const id = cur.value?.id
+  if (!id) { bound.value = []; return }
+  try {
+    const r = await hookApi.agents(id)
+    if (cur.value?.id === id) bound.value = r
+  } catch {
+    bound.value = []
+  }
+}
+watch(() => cur.value?.id, loadBound)
+async function unbind(a: { id: string; name: string }) {
+  if (!(await confirm({ title: `从「${a.name}」解绑该 Hook？`, message: '会为该 Agent 保存一个新版本；解绑后对它的新旧会话都立即生效。', okText: '解绑' }))) return
+  const r = await hookApi.unbind(cur.value.id, a.id)
+  toast.success(`已解绑，「${a.name}」保存为 v${r.version}`)
+  loadBound()
 }
 </script>
 
@@ -100,7 +122,7 @@ async function remove() {
 
     <div class="layout">
       <aside class="card list">
-        <div class="row" style="justify-content: space-between"><span class="bold" style="font-size: 15px">Hook 列表</span><span class="kbd">{{ list.length }}</span></div>
+        <div class="row" style="justify-content: space-between"><span class="bold" style="font-size: calc(15px * var(--font-scale, 1))">Hook 列表</span><span class="kbd">{{ list.length }}</span></div>
         <div class="small muted" style="margin: 4px 0 12px">运行时、版本与配置摘要</div>
         <button v-for="h in list" :key="h.id" class="h-item" :class="{ active: cur?.id === h.id }" @click="select(h)">
           <div class="row" style="justify-content: space-between"><span class="bold ellipsis">{{ h.name }}</span><span class="tag tag-mono">v{{ h.version }}</span></div>
@@ -119,6 +141,20 @@ async function remove() {
           <div class="field" style="width: 220px"><label>运行时</label><Select v-model="cur.runtime" :options="[{ label: 'Claude Code', value: 'claudecode' }]" /></div>
         </div>
         <div class="field"><label>描述</label><input v-model="cur.description" class="input" placeholder="说明该 Hook 的用途" :disabled="!canEdit" /></div>
+
+        <div v-if="cur.id" class="bound">
+          <div class="row" style="gap: 8px; margin-bottom: 8px">
+            <Bot style="width: 14px; color: var(--text-3)" /><span class="bold small">已绑定的 Agent</span><span class="kbd">{{ bound.length }}</span>
+            <span class="tiny muted">以 Agent 当前配置为准，解绑后立即生效</span>
+          </div>
+          <div v-if="bound.length" class="row" style="flex-wrap: wrap; gap: 6px">
+            <span v-for="a in bound" :key="a.id" class="tag tag-blue bound-tag">
+              <RouterLink :to="`/agents/${a.id}`">{{ a.name }}</RouterLink><span class="mono tiny">v{{ a.version }}</span>
+              <button v-if="auth.can('agent:edit')" type="button" class="bound-x" title="解绑" :aria-label="`从 ${a.name} 解绑`" @click="unbind(a)"><X /></button>
+            </span>
+          </div>
+          <div v-else class="small muted">暂无 Agent 绑定该 Hook。可在 Agent 编辑页「模型与运行 → Hooks」中绑定。</div>
+        </div>
 
         <div class="cfg">
           <div class="bold" style="margin-bottom: 10px">Claude Code Hook 配置</div>
@@ -221,6 +257,12 @@ async function remove() {
 .h-item.active { border-color: var(--primary); background: var(--primary-soft); }
 .editor { padding: 18px 20px; }
 .ed-title { font-size: 16px; margin-top: 10px; }
+.bound { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.bound-tag { gap: 5px; padding-right: 3px; height: 24px; }
+.bound-tag a { color: inherit; font-weight: 600; }
+.bound-x { width: 16px; height: 16px; border: none; background: transparent; border-radius: 4px; cursor: pointer; color: inherit; opacity: .6; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.bound-x:hover { opacity: 1; background: rgba(0, 0, 0, .08); }
+.bound-x svg { width: 11px; height: 11px; }
 .cfg { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; background: var(--bg-muted); }
 .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .events { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

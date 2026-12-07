@@ -39,6 +39,9 @@ export const agentApi = {
   grant: (id: string, userIds: number[]) => http.post(`/agents/${id}/grants`, { userIds }),
   revoke: (id: string, grantId: number) => http.del(`/agents/${id}/grants/${grantId}`),
   searchUsers: (q: string) => http.get<any[]>('/auth/users', { q }),
+  /** 代码块试运行 */
+  runCode: (data: { code: string; input?: any; timeout?: number }) =>
+    http.post<{ ok: boolean; exit_code: number | null; timed_out: boolean; stdout: string; stderr: string; duration_ms: number }>('/agents/code-blocks/run', data),
 }
 
 /** 编排配置里各类引用的候选数据（其他模块提供，失败时返回空数组） */

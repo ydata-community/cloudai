@@ -88,7 +88,7 @@ function toggle(s: any) {
 .sk:hover { background: var(--bg-hover); }
 .sk.on { background: var(--primary-soft); }
 .radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--primary); display: flex; align-items: center; justify-content: center; margin-top: 2px; flex-shrink: 0; }
-.sk.on .radio { background: var(--primary); color: #fff; }
+.sk.on .radio { background: var(--primary); color: var(--on-primary); }
 .radio svg { width: 11px; height: 11px; }
 .pk-foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-top: 1px solid var(--divider); }
 .pk-right { width: 240px; flex-shrink: 0; overflow: auto; background: var(--bg-muted); }

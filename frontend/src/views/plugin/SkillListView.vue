@@ -109,7 +109,7 @@ async function removeShare(sp: any) {
   <div class="page">
     <div class="page-head">
       <div class="row" style="gap: 12px">
-        <h1 class="page-title" style="font-size: 16px"><span class="muted" style="font-weight: 500">{{ auth.space?.name }} /</span> 技能</h1>
+        <h1 class="page-title" style="font-size: calc(16px * var(--font-scale, 1))"><span class="muted" style="font-weight: 500">{{ auth.space?.name }} /</span> 技能</h1>
         <div class="segmented"><button class="active">空间技能</button></div>
       </div>
       <a class="btn btn-soft" :href="SKILL_MARKET_URL" target="_blank"><Store /> Skill 市场</a>
@@ -171,7 +171,7 @@ async function removeShare(sp: any) {
     <Drawer :open="!!sharing" width="440px" @close="sharing = null">
       <template #header>
         <div style="flex: 1">
-          <h3 class="row" style="gap: 8px; font-size: 16px"><Share2 style="width: 16px" /> 共享技能</h3>
+          <h3 class="row" style="gap: 8px; font-size: calc(16px * var(--font-scale, 1))"><Share2 style="width: 16px" /> 共享技能</h3>
           <p class="small muted" style="margin-top: 4px">向其他工作空间授权使用 <b>{{ sharing?.name }}</b> 后，该空间的 Agent 可直接引用此技能</p>
         </div>
       </template>

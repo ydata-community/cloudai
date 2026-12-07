@@ -102,7 +102,7 @@ function toggle(id: string) {
     <section class="block">
       <div class="row" style="justify-content: space-between; margin-bottom: 10px">
         <div>
-          <div class="section-title" style="font-size: 16px">每日{{ { tokens: 'Token', cost: '费用', sessions: '会话', turns: '轮次' }[metric] }}</div>
+          <div class="section-title" style="font-size: calc(16px * var(--font-scale, 1))">每日{{ { tokens: 'Token', cost: '费用', sessions: '会话', turns: '轮次' }[metric] }}</div>
           <div class="section-sub">查看所选范围内的用量变化</div>
         </div>
         <div class="segmented blue">
@@ -117,7 +117,7 @@ function toggle(id: string) {
 
     <div class="ranks">
       <section>
-        <div class="section-title" style="font-size: 16px">Agent × 模型排行</div>
+        <div class="section-title" style="font-size: calc(16px * var(--font-scale, 1))">Agent × 模型排行</div>
         <div class="section-sub" style="margin-bottom: 10px">每个 Agent 汇总一行，按总 Token 降序；展开可查看模型明细</div>
         <div class="table-wrap">
           <table class="table">
@@ -154,7 +154,7 @@ function toggle(id: string) {
         </div>
       </section>
       <section>
-        <div class="section-title" style="font-size: 16px">Skill 使用排行</div>
+        <div class="section-title" style="font-size: calc(16px * var(--font-scale, 1))">Skill 使用排行</div>
         <div class="section-sub" style="margin-bottom: 10px">每个 Skill 汇总一行，不区分 Agent；按使用次数降序</div>
         <div class="table-wrap">
           <table class="table">

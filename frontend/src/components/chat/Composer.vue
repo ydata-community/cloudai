@@ -159,7 +159,7 @@ defineExpose({ focus: () => ta.value?.focus(), setText: (t: string) => { text.va
 
 <style scoped>
 .composer { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 4px 18px rgba(16, 24, 40, .07); padding: 12px 12px 10px; transition: border-color .15s, box-shadow .15s; }
-.composer:focus-within { border-color: var(--primary-soft-2); box-shadow: 0 4px 22px rgba(22, 119, 255, .1); }
+.composer:focus-within { border-color: var(--primary-soft-2); box-shadow: 0 4px 22px rgba(var(--primary-rgb), .1); }
 .composer.disabled { opacity: .7; }
 textarea { width: 100%; border: none; outline: none; resize: none; background: transparent; font-size: 14px; line-height: 1.6; padding: 2px 6px; color: var(--text); min-height: 44px; }
 textarea::placeholder { color: var(--text-4); }
@@ -168,7 +168,7 @@ textarea::placeholder { color: var(--text-4); }
 .model-pill:hover { background: var(--bg-hover); }
 .mp-ico { width: 12px; height: 12px; color: var(--purple); }
 .mp-arrow { width: 12px; height: 12px; color: var(--text-4); }
-.send { width: 32px; height: 32px; border-radius: 50%; border: none; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity .15s, background .15s; }
+.send { width: 32px; height: 32px; border-radius: 50%; border: none; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity .15s, background .15s; }
 .send svg { width: 16px; height: 16px; }
 .send:disabled { background: var(--bg-muted); color: var(--text-4); cursor: not-allowed; }
 .send.stop { background: var(--text); }

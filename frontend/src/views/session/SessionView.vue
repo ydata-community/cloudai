@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   MessagesSquare, Plus, RefreshCw, ArrowDownUp, Search, ChevronsUpDown, Check, AtSign, Copy, Share2, MessageSquare,
   Package, Activity, Info, MoreHorizontal, Trash2, Square, Folder, Box, Send, CalendarClock, Globe, Bug, Webhook, Users, ChevronDown,
+  FileText, ListChecks, X,
 } from 'lucide-vue-next'
 import { sessionApi, optionApi, SOURCE_LABEL, STATUS_LABEL, type SessionRow, type AgentOption, type ModelOption, type EnvOption } from '@/api/session'
 import { http } from '@/api/http'
@@ -18,6 +19,7 @@ import Composer from '@/components/chat/Composer.vue'
 import TraceView from '@/components/chat/TraceView.vue'
 import ArtifactsPanel from '@/components/chat/ArtifactsPanel.vue'
 import SessionInfo from '@/components/chat/SessionInfo.vue'
+import SessionSummaryModal from '@/components/chat/SessionSummaryModal.vue'
 import { useSessionStream } from '@/components/chat/useSessionStream'
 import { ago, copyText, debounce } from '@/utils/format'
 import { confirm, toast } from '@/components/ui/toast'
@@ -145,7 +147,7 @@ const sessionTitle = computed(() => session.value?.title || list.value.find((s) 
 const displayId = computed(() => {
   const s = session.value
   if (!s) return ''
-  if (s.source === 'feishu' && s.sourceRef) return `feishu:chat:${s.sourceRef}`
+  if (isFeishuChatSession(s)) return `feishu:chat:${s.sourceRef}`
   return s.title
 })
 
@@ -159,13 +161,88 @@ async function stop() {
     toast.info('已发送停止指令')
   }
 }
-async function removeSession() {
-  if (!sessionId.value) return
-  if (!(await confirm({ title: '删除会话', message: '删除后会话事件记录不可恢复（用量统计保留）。', danger: true, okText: '删除' }))) return
-  await sessionApi.remove(sessionId.value)
+/** 删除一个历史会话：可以从列表行上删，也可以删当前打开的会话 */
+async function removeSession(target?: SessionRow) {
+  const id = target?.id || sessionId.value
+  if (!id) return
+  const name = target ? rowTitle(target) : displayId.value || sessionTitle.value
+  if (!(await confirm({ title: '删除会话', message: `确定删除「${name || id}」？删除后会话事件记录不可恢复（用量统计保留）。`, danger: true, okText: '删除' }))) return
+  await sessionApi.remove(id)
   toast.success('已删除')
-  router.push('/sessions')
+  picked.value.delete(id)
+  if (id === sessionId.value) router.push('/sessions')
+  afterRemoved(1)
+}
+/** 删除后如果当前页空了，自动回到上一页 */
+function afterRemoved(n: number) {
+  if (page.value > 1 && list.value.length <= n) page.value--
   loadList()
+}
+/**
+ * 整个群共用的飞书会话（Agent 的会话方式为「所有沟通放入同一个对话」）：用 chat id 当名字。
+ * 拆分模式下每次提问一个会话，source_ref 是「chat id@消息 id」，这种用标题（问题开头）才分得清。
+ */
+function isFeishuChatSession(s: { source?: string; sourceRef?: string }) {
+  return s.source === 'feishu' && !!s.sourceRef && !s.sourceRef.includes('@')
+}
+function rowTitle(s: SessionRow) {
+  return isFeishuChatSession(s) ? `飞书会话 · ${s.sourceRef}` : s.title
+}
+
+// ------------------------------------------------------------ 批量管理
+const manage = ref(false)
+const picked = ref<Set<string>>(new Set())
+const allPicked = computed(() => list.value.length > 0 && list.value.every((s) => picked.value.has(s.id)))
+function toggleManage() {
+  manage.value = !manage.value
+  picked.value = new Set()
+}
+function togglePick(id: string) {
+  const next = new Set(picked.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  picked.value = next
+}
+function toggleAll() {
+  picked.value = allPicked.value ? new Set() : new Set(list.value.map((s) => s.id))
+}
+/** 批量管理时点击整行是勾选而不是打开会话（在捕获阶段拦截，先于 RouterLink 的跳转处理） */
+function onItemClick(e: MouseEvent, s: SessionRow) {
+  if (!manage.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  togglePick(s.id)
+}
+const removing = ref(false)
+async function removePicked() {
+  const ids = [...picked.value]
+  if (!ids.length) return
+  if (!(await confirm({ title: `删除 ${ids.length} 个会话`, message: '删除后这些会话的事件记录不可恢复（用量统计保留）。正在执行的会话会被跳过。', danger: true, okText: `删除 ${ids.length} 个` }))) return
+  removing.value = true
+  try {
+    const r = await sessionApi.batchRemove(ids)
+    if (r.skipped?.length) toast.warning(`已删除 ${r.deleted} 个，${r.skipped.length} 个正在执行已跳过`)
+    else toast.success(`已删除 ${r.deleted} 个会话`)
+    const gone = sessionId.value && ids.includes(sessionId.value) && !r.skipped?.some((x) => x.id === sessionId.value)
+    picked.value = new Set(r.skipped?.map((x) => x.id) || [])
+    if (gone) router.push('/sessions')
+    afterRemoved(r.deleted)
+    if (!picked.value.size) manage.value = false
+  } finally {
+    removing.value = false
+  }
+}
+
+// ------------------------------------------------------------ 生成总结（Markdown 文档）
+const sumOpen = ref(false)
+const sumTarget = ref<{ id: string; title: string } | null>(null)
+function summarize(target?: SessionRow) {
+  const id = target?.id || sessionId.value
+  if (!id) return
+  const busy = target ? target.status === 'running' : running.value
+  if (busy) return toast.warning('会话正在执行，请等待完成后再生成总结')
+  sumTarget.value = { id, title: target ? rowTitle(target) : displayId.value || sessionTitle.value }
+  sumOpen.value = true
 }
 function openArtifact(fid: string) {
   focusArtifact.value = fid
@@ -181,9 +258,10 @@ function share() {
 }
 const moreItems = computed(() => [
   ...(running.value ? [{ label: '停止执行', icon: Square, onClick: stop }] : []),
+  { label: '生成总结文档', icon: FileText, disabled: running.value, onClick: () => summarize() },
   { label: '复制会话 ID', icon: Copy, onClick: copyId },
   { divider: true, label: '' },
-  { label: '删除会话', icon: Trash2, danger: true, onClick: removeSession },
+  { label: '删除会话', icon: Trash2, danger: true, onClick: () => removeSession() },
 ])
 
 // ------------------------------------------------------------ 初始化
@@ -248,9 +326,19 @@ watch(sessionId, async (id) => {
           <button :class="{ active: mine === 0 }" @click="mine = 0">全部</button>
           <button :class="{ active: mine === 1 }" @click="mine = 1">我的</button>
         </div>
+        <button class="icon-btn sm" :class="{ on: manage }" :title="manage ? '退出批量管理' : '批量管理历史对话'" @click="toggleManage"><ListChecks /></button>
         <button class="icon-btn sm" title="刷新" @click="loadList"><RefreshCw :class="{ spin: listLoading }" /></button>
       </div>
-      <button class="new-btn" @click="router.push('/sessions')"><Plus /> 新建会话</button>
+      <div v-if="manage" class="bulk">
+        <label class="bulk-all" :title="allPicked ? '取消全选' : '全选本页'">
+          <input type="checkbox" :checked="allPicked" :disabled="!list.length" @change="toggleAll" />
+          <span>{{ picked.size ? `已选 ${picked.size}` : '全选本页' }}</span>
+        </label>
+        <div class="spacer" />
+        <button class="bulk-del" :disabled="!picked.size || removing" @click="removePicked"><Trash2 /> 删除</button>
+        <button class="icon-btn sm" title="完成" @click="toggleManage"><X /></button>
+      </div>
+      <button v-else class="new-btn" @click="router.push('/sessions')"><Plus /> 新建会话</button>
       <div class="side-search"><Search /><input v-model="q" placeholder="搜索会话 ID、飞书群聊 ID…" /></div>
       <div class="filters">
         <Select v-model="fVersion" :options="versionOptions" size="sm" bare placeholder="版本" :min-width="120">
@@ -269,13 +357,19 @@ watch(sessionId, async (id) => {
           :key="s.id"
           :to="`/sessions/${s.id}`"
           class="s-item"
-          :class="{ active: s.id === sessionId }"
+          :class="{ active: s.id === sessionId, picking: manage, picked: picked.has(s.id) }"
           :title="s.title"
+          @click.capture="onItemClick($event, s)"
         >
-          <span class="s-dot" :class="s.status" />
+          <input v-if="manage" type="checkbox" class="s-check" :checked="picked.has(s.id)" tabindex="-1" />
+          <span v-else class="s-dot" :class="s.status" />
           <component :is="sourceIcon(s.source)" class="s-src" :class="s.source" />
-          <span class="s-title ellipsis">{{ s.source === 'feishu' && s.sourceRef ? `飞书会话 · ${s.sourceRef}` : s.title }}</span>
+          <span class="s-title ellipsis">{{ rowTitle(s) }}</span>
           <span class="s-time">{{ ago(s.updatedAt) }}</span>
+          <span v-if="!manage" class="s-acts">
+            <button class="s-act" title="生成总结文档（Markdown）" :disabled="s.status === 'running'" @click.prevent.stop="summarize(s)"><FileText /></button>
+            <button class="s-act danger" title="删除会话" @click.prevent.stop="removeSession(s)"><Trash2 /></button>
+          </span>
         </RouterLink>
         <div v-if="!list.length && !listLoading" class="s-empty">暂无会话</div>
       </div>
@@ -355,6 +449,8 @@ watch(sessionId, async (id) => {
         </div>
       </template>
     </section>
+
+    <SessionSummaryModal :open="sumOpen" :session-id="sumTarget?.id || null" :title="sumTarget?.title" :models="models" @close="sumOpen = false" />
   </div>
 </template>
 
@@ -400,10 +496,28 @@ watch(sessionId, async (id) => {
 .s-dot.stopped { background: var(--orange); }
 .s-dot.idle { background: var(--text-4); }
 .s-src { width: 13px; height: 13px; color: var(--text-3); flex-shrink: 0; }
-.s-src.feishu { color: #3370ff; }
+.s-src.feishu { color: var(--primary); }
 .s-src.schedule { color: var(--text-3); }
 .s-title { flex: 1; }
 .s-time { font-size: 11px; color: var(--text-4); flex-shrink: 0; }
+.s-item.picked { background: var(--primary-soft); color: var(--text); }
+.s-check { width: 13px; height: 13px; margin: 0; flex-shrink: 0; accent-color: var(--primary); pointer-events: none; }
+.s-acts { display: none; align-items: center; gap: 1px; flex-shrink: 0; margin-right: -3px; }
+.s-item:hover .s-acts, .s-item:focus-within .s-acts { display: inline-flex; }
+.s-item:hover .s-time, .s-item:focus-within .s-time { display: none; }
+.s-item.picking:hover .s-time { display: inline; }
+.s-act { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; border-radius: 6px; color: var(--text-3); cursor: pointer; }
+.s-act svg { width: 13px; height: 13px; }
+.s-act:hover { background: var(--bg-active); color: var(--text); }
+.s-act.danger:hover { background: var(--red-soft); color: var(--red-text); }
+.s-act:disabled { opacity: .4; cursor: not-allowed; }
+.icon-btn.on { background: var(--primary-soft); color: var(--primary); }
+.bulk { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 2px 0 6px; border-radius: 8px; background: var(--bg-muted); font-size: 12px; }
+.bulk-all { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-2); user-select: none; }
+.bulk-all input { width: 13px; height: 13px; margin: 0; accent-color: var(--primary); }
+.bulk-del { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: none; border-radius: 6px; background: var(--red-soft); color: var(--red-text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.bulk-del svg { width: 12px; height: 12px; }
+.bulk-del:disabled { opacity: .45; cursor: not-allowed; }
 .s-empty { padding: 24px 8px; text-align: center; color: var(--text-4); font-size: 12px; }
 .side-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 4px 2px; border-top: 1px solid var(--divider); margin-top: 6px; font-size: 12px; }
 .side-foot .link-btn { color: var(--text-2); font-size: 12px; }
@@ -422,11 +536,11 @@ watch(sessionId, async (id) => {
 .hero-tools { align-self: stretch; display: flex; align-items: center; gap: 4px; padding: 6px 10px; margin: -10px 12px 0; border: 1px solid var(--border); border-top: none; border-radius: 0 0 12px 12px; background: var(--bg-muted); }
 .ht-item { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px; font-size: 12px; color: var(--text-2); font-weight: 500; }
 .ht-item svg { width: 13px; height: 13px; color: var(--text-3); }
-.cc-dot { width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle, #f97316 30%, #ea580c 70%); }
+.cc-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); }
 
 .d-head { height: 46px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }
 .d-src { width: 15px; height: 15px; color: var(--text-3); }
-.d-src.feishu { color: #3370ff; }
+.d-src.feishu { color: var(--primary); }
 .d-title { font-family: var(--mono); font-weight: 600; font-size: 13px; max-width: 360px; }
 .d-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }

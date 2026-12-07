@@ -56,7 +56,7 @@ onMounted(load)
     <aside class="ws-list">
       <div class="row" style="justify-content: space-between; padding: 16px 14px 10px">
         <div>
-          <div class="page-title" style="font-size: 17px">工作区</div>
+          <div class="page-title" style="font-size: calc(17px * var(--font-scale, 1))">工作区</div>
           <div class="tiny muted">会话沙箱的工作目录与文件</div>
         </div>
         <button class="icon-btn" @click="load"><RefreshCw /></button>
@@ -108,7 +108,7 @@ onMounted(load)
 .ws-item { width: calc(100% - 16px); margin: 0 8px 4px; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: none; border-radius: 10px; background: transparent; cursor: pointer; text-align: left; }
 .ws-item:hover { background: var(--bg-hover); }
 .ws-item.active { background: var(--bg-active); }
-.wi-ico { width: 17px; height: 17px; color: var(--orange); flex-shrink: 0; }
+.wi-ico { width: 17px; height: 17px; color: var(--primary); flex-shrink: 0; }
 .ws-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ws-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .ws-body { flex: 1; min-height: 0; display: flex; }
@@ -119,6 +119,6 @@ onMounted(load)
 .chev { width: 12px; height: 12px; color: var(--text-4); transition: transform .15s; flex-shrink: 0; }
 .chev.rot { transform: rotate(90deg); }
 .n-ico { width: 14px; height: 14px; color: var(--text-3); flex-shrink: 0; }
-.n-ico.folder { color: var(--orange); }
+.n-ico.folder { color: var(--primary); }
 .preview { flex: 1; min-width: 0; overflow: auto; padding: 18px 24px; }
 </style>

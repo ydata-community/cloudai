@@ -32,7 +32,7 @@ export const TRIGGER_MODES = [
   { label: '定时执行', value: 'schedule', desc: '按 cron 周期评测筛选出的执行记录' },
   { label: '实时执行', value: 'realtime', desc: '开启后，新会话执行完成即自动评测' },
 ]
-export const TRIGGER_LABEL: Record<string, string> = { manual: '手动', schedule: '定时', realtime: '实时' }
+export const TRIGGER_LABEL: Record<string, string> = { manual: '手动', schedule: '定时', realtime: '实时', rsi: 'RSI 自迭代' }
 
 export const RUN_STATUS: Record<string, { label: string; tone: string }> = {
   running: { label: '评测中', tone: 'tag-blue' },

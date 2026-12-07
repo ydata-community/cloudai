@@ -31,6 +31,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'evals', component: () => import('@/views/eval/EvalTaskListView.vue'), meta: { title: 'Agent 评测', perm: 'eval:view' } },
       { path: 'evals/:id', component: () => import('@/views/eval/EvalTaskDetailView.vue'), meta: { title: 'Agent 评测', perm: 'eval:view' } },
       { path: 'annotations', component: () => import('@/views/eval/AnnotationView.vue'), meta: { title: '人工打标', perm: 'eval:view' } },
+      { path: 'rsi', component: () => import('@/views/rsi/RsiView.vue'), meta: { title: 'RSI 自迭代', perm: 'eval:view' } },
       // Plugins
       { path: 'plugins/tools', component: () => import('@/views/plugin/ToolsView.vue'), meta: { title: '工具集成', perm: 'plugin:view' } },
       { path: 'plugins/tools/new', component: () => import('@/views/plugin/ToolCreateView.vue'), meta: { title: '工具集成', perm: 'plugin:edit' } },

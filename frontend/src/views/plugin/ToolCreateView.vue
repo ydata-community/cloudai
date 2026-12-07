@@ -152,7 +152,7 @@ onMounted(() => {})
       <!-- MCP -->
       <section v-if="type === 'mcp'" class="card form-card">
         <div class="row" style="justify-content: space-between; align-items: flex-start; margin-bottom: 14px">
-          <div><div class="section-title" style="font-size: 15px">连接配置</div><div class="section-sub">配置 MCP Server 连接参数，测试通过后保存</div></div>
+          <div><div class="section-title" style="font-size: calc(15px * var(--font-scale, 1))">连接配置</div><div class="section-sub">配置 MCP Server 连接参数，测试通过后保存</div></div>
           <button class="btn" @click="jsonOpen = true"><FileJson /> 导入 MCP JSON 配置</button>
         </div>
         <div class="field"><label>Endpoint URL <span class="req">*</span></label><input v-model="f.endpoint" class="input mono" placeholder="https://mcp.example.com/mcp" /></div>
@@ -178,7 +178,7 @@ onMounted(() => {})
 
       <!-- OpenAPI -->
       <section v-if="type === 'openapi'" class="card form-card">
-        <div class="section-title" style="font-size: 15px; margin-bottom: 14px">连接配置</div>
+        <div class="section-title" style="font-size: calc(15px * var(--font-scale, 1)); margin-bottom: 14px">连接配置</div>
         <div class="field"><label>Endpoint URL <span class="req">*</span></label><input v-model="f.endpoint" class="input mono" placeholder="https://api.example.com" /></div>
         <div class="form-row-3">
           <div class="field"><label>鉴权方式</label><Select v-model="f.authMode" :options="[{ label: '无鉴权', value: 'none' }, { label: 'Bearer Token', value: 'bearer' }, { label: '自定义 Header', value: 'header' }]" /></div>
@@ -195,7 +195,7 @@ onMounted(() => {})
 
       <!-- 云日志 -->
       <section v-if="type === 'cloudlog'" class="card form-card">
-        <div class="section-title" style="font-size: 15px">凭证与基础配置</div>
+        <div class="section-title" style="font-size: calc(15px * var(--font-scale, 1))">凭证与基础配置</div>
         <div class="section-sub" style="margin-bottom: 14px">选择 AK/SK 凭证并配置默认超时。</div>
         <div class="form-row">
           <div class="field"><label>云厂商</label><Select v-model="f.vendor" :options="CLOUD_VENDORS" /></div>
@@ -240,7 +240,7 @@ onMounted(() => {})
 .create { max-width: 980px; }
 .steps { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
 .st { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border-radius: 6px; background: var(--bg-muted); color: var(--text-3); }
-.st.on { background: var(--primary); color: #fff; font-weight: 600; }
+.st.on { background: var(--primary); color: var(--on-primary); font-weight: 600; }
 .st-sep { width: 14px; height: 14px; color: var(--text-4); }
 .types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .type { position: relative; text-align: left; padding: 18px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; min-height: 160px; transition: box-shadow .15s, border-color .15s; }

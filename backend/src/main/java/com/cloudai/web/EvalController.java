@@ -15,12 +15,14 @@ import com.cloudai.entity.EvalEntities.EvalAnnotation;
 import com.cloudai.entity.EvalEntities.EvalResult;
 import com.cloudai.entity.EvalEntities.EvalRun;
 import com.cloudai.entity.EvalEntities.EvalTask;
+import com.cloudai.entity.RsiEntities.RsiTask;
 import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.ChatSessionMapper;
 import com.cloudai.mapper.Mappers.EvalAnnotationMapper;
 import com.cloudai.mapper.Mappers.EvalResultMapper;
 import com.cloudai.mapper.Mappers.EvalRunMapper;
 import com.cloudai.mapper.Mappers.EvalTaskMapper;
+import com.cloudai.mapper.Mappers.RsiTaskMapper;
 import com.cloudai.service.EvalService;
 import com.cloudai.service.ModelService;
 import com.cloudai.service.ScheduleService;
@@ -59,6 +61,7 @@ public class EvalController {
     private final EvalAnnotationMapper annotationMapper;
     private final ChatSessionMapper sessionMapper;
     private final AgentMapper agentMapper;
+    private final RsiTaskMapper rsiTaskMapper;
     private final EvalService evalService;
     private final ModelService modelService;
     private final SpaceService spaceService;
@@ -255,6 +258,10 @@ public class EvalController {
     public R<Void> delete(@PathVariable Long id) {
         EvalTask t = load(id);
         BizException.check(!evalService.isRunning(id), "任务正在执行中，请先停止");
+        // RSI 自迭代依赖评测任务提供评分与修改意见：还有自迭代任务在用时不允许删除
+        List<RsiTask> deps = rsiTaskMapper.selectList(new LambdaQueryWrapper<RsiTask>().eq(RsiTask::getEvalTaskId, id).last("limit 3"));
+        BizException.check(deps.isEmpty(), "RSI 自迭代任务「" + String.join("」「", deps.stream().map(RsiTask::getName).toList())
+                + "」依赖该评测任务，请先删除或更换它们的评测任务");
         taskMapper.deleteById(t.getId());
         runMapper.delete(new LambdaQueryWrapper<EvalRun>().eq(EvalRun::getTaskId, id));
         resultMapper.delete(new LambdaQueryWrapper<EvalResult>().eq(EvalResult::getTaskId, id));

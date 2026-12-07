@@ -55,7 +55,7 @@ function pct(n: number, total: number) {
             <div class="mono tiny muted">{{ kfmt(info.model.contextWindow) }}</div>
           </div>
         </div>
-        <div class="bar thin"><i :style="{ width: Math.min(100, info.model.contextPercent) + '%', background: 'var(--green)' }" /></div>
+        <div class="bar thin"><i :style="{ width: Math.min(100, info.model.contextPercent) + '%', background: 'var(--primary)' }" /></div>
         <div class="minis">
           <div class="mini">
             <div class="mini-ico"><Cpu /></div>
@@ -70,9 +70,9 @@ function pct(n: number, total: number) {
           <div class="dist-head"><TrendingUp /> Token 分布 <span class="spacer" /><span class="muted">共 {{ kfmt(info.usage.total) }}</span></div>
           <div v-for="r in [
             { k: 'Input', v: info.usage.input, c: 'var(--primary)' },
-            { k: 'Output', v: info.usage.output, c: 'var(--green)' },
-            { k: 'Cache 读取', v: info.usage.cacheRead, c: 'var(--orange)', sep: true },
-            { k: 'Cache 写入', v: info.usage.cacheWrite, c: 'var(--purple)' },
+            { k: 'Output', v: info.usage.output, c: 'var(--primary)' },
+            { k: 'Cache 读取', v: info.usage.cacheRead, c: 'var(--primary)', sep: true },
+            { k: 'Cache 写入', v: info.usage.cacheWrite, c: 'var(--primary)' },
           ]" :key="r.k" class="dist-row" :class="{ sep: r.sep }">
             <div class="dr-top"><span>{{ r.k }}</span><span class="mono bold" :style="{ color: r.c }">{{ kfmt(r.v) }}</span></div>
             <div class="bar"><i :style="{ width: pct(r.v, info.usage.total) + '%', background: r.c }" /></div>

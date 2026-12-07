@@ -111,10 +111,24 @@ public class ChannelService implements ApplicationRunner {
         }
     }
 
+    /** split 模式下新建的会话，source_ref 里用它把 chat 和「哪一次提问」隔开；前端据此区分两种会话（见 SessionView） */
+    public static final String SPLIT_MARK = "@";
+
+    /** Agent 编排配置「会话方式 → 消息通道」是否选了拆分。以 Agent 当前配置为准，保存后下一条消息即生效 */
+    public static boolean isSplitMode(Agent agent) {
+        return agent != null && agent.getConfig() != null
+                && "split".equals(agent.getConfig().path("channel").path("sessionMode").asText("merge"));
+    }
+
     /**
-     * 收到一条消息：按 chat（话题模式下按 chat+thread）复用会话，同步执行 Agent 并返回回复。
+     * 收到一条消息，同步执行 Agent 并返回回复。消息落到哪个会话由 Agent 的会话方式决定：
+     * <ul>
+     *   <li>merge（默认）：同一个 chat（话题模式下 chat + thread）一直续写同一个会话，用 chatKey 找；</li>
+     *   <li>split：每次提问新建一个会话。followKey 标识「同一次提问」——飞书里回复某条消息继续追问、
+     *       Webhook 显式带了 sessionKey 时，续写那一次的会话；followKey 为 null 表示这是一次全新的提问。</li>
+     * </ul>
      */
-    public Map<String, Object> handle(MessageChannel ch, String source, String chatKey, String text, String titlePrefix) {
+    public Map<String, Object> handle(MessageChannel ch, String source, String chatKey, String followKey, String text, String titlePrefix) {
         Map<String, Object> out = new LinkedHashMap<>();
         Agent agent = agentMapper.selectById(ch.getAgentId());
         if (agent == null || !"available".equals(agent.getStatus())) {
@@ -122,13 +136,23 @@ public class ChannelService implements ApplicationRunner {
             out.put("status", "failed");
             return out;
         }
-        ChatSession s = sessionMapper.selectOne(new LambdaQueryWrapper<ChatSession>()
+        boolean split = isSplitMode(agent);
+        String key = split ? followKey : chatKey;
+        ChatSession s = key == null ? null : sessionMapper.selectOne(new LambdaQueryWrapper<ChatSession>()
                 .eq(ChatSession::getSpaceId, ch.getSpaceId()).eq(ChatSession::getAgentId, agent.getId())
-                .eq(ChatSession::getSource, source).eq(ChatSession::getSourceRef, chatKey)
+                .eq(ChatSession::getSource, source).eq(ChatSession::getSourceRef, key)
                 .orderByDesc(ChatSession::getCreatedAt).last("limit 1"));
         if (s == null) {
-            String shortKey = chatKey.length() > 14 ? chatKey.substring(0, 14) + "…" : chatKey;
-            s = runService.createSession(agent, new RunService.SessionOptions(titlePrefix + " · " + shortKey, source, chatKey,
+            String title;
+            if (split) {
+                // 拆分出来的会话很多，用问题开头当标题才分得清
+                if (key == null) key = chatKey + SPLIT_MARK + Json.uuid().substring(0, 8);
+                String q = text.replaceAll("\\s+", " ").trim();
+                title = titlePrefix + " · " + (q.length() > 30 ? q.substring(0, 30) + "…" : q);
+            } else {
+                title = titlePrefix + " · " + (chatKey.length() > 14 ? chatKey.substring(0, 14) + "…" : chatKey);
+            }
+            s = runService.createSession(agent, new RunService.SessionOptions(title, source, key,
                     null, null, ch.getRuntimeEnv(), null));
         }
         if (runService.isRunning(s.getId())) {

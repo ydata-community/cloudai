@@ -113,7 +113,7 @@ const userMeta = computed(() => (form.value?.metadata || []).filter((m: any) => 
             <td><span class="tag tag-green tag-round">{{ e.status === 'available' ? '可用' : e.status }}</span></td>
             <td class="small muted"><Clock style="width: 12px; vertical-align: -2px" /> {{ fmtTime(e.updatedAt) }}</td>
             <td class="actions" @click.stop>
-              <button class="btn btn-ghost btn-sm" :disabled="e.isDefault || !auth.can('sandbox:edit')" @click="setDefault(e)"><Star :style="e.isDefault ? 'fill: var(--orange); color: var(--orange)' : ''" /> {{ e.isDefault ? '默认' : '设为默认' }}</button>
+              <button class="btn btn-ghost btn-sm" :disabled="e.isDefault || !auth.can('sandbox:edit')" @click="setDefault(e)"><Star :style="e.isDefault ? 'fill: var(--primary); color: var(--primary)' : ''" /> {{ e.isDefault ? '默认' : '设为默认' }}</button>
               <DropdownMenu :items="menu(e)" />
             </td>
           </tr>
@@ -143,7 +143,7 @@ const userMeta = computed(() => (form.value?.metadata || []).filter((m: any) => 
         </div>
         <div class="box">
           <div class="row" style="justify-content: space-between">
-            <div><div class="bold" style="font-size: 15px">依赖包</div><div class="small muted">pip/npm 新增或修改时校验内部源，其他管理器由服务配置提供</div></div>
+            <div><div class="bold" style="font-size: calc(15px * var(--font-scale, 1))">依赖包</div><div class="small muted">pip/npm 新增或修改时校验内部源，其他管理器由服务配置提供</div></div>
             <button v-if="!readonly" class="btn btn-sm" @click="form.packages.push({ manager: 'pip', name: '', version: 'latest' })"><Plus /> 添加</button>
           </div>
           <div v-for="(p, i) in form.packages" :key="i" class="pkg">
@@ -161,7 +161,7 @@ const userMeta = computed(() => (form.value?.metadata || []).filter((m: any) => 
         </div>
         <div class="box">
           <div class="row" style="justify-content: space-between; margin-bottom: 10px">
-            <div class="bold" style="font-size: 15px">Metadata</div>
+            <div class="bold" style="font-size: calc(15px * var(--font-scale, 1))">Metadata</div>
             <button v-if="!readonly" class="btn btn-sm" @click="form.metadata.push({ key: '', value: '', system: false })"><Plus /> 添加</button>
           </div>
           <div v-for="(m, i) in sysMeta" :key="'s' + i" class="meta"><input class="input mono" :value="m.key" disabled /><input class="input mono" :value="m.value" disabled /></div>

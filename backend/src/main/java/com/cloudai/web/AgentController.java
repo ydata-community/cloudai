@@ -208,6 +208,19 @@ public class AgentController {
         return R.ok(draft);
     }
 
+    /** 代码块试运行：在执行器的一次性临时目录里跑一遍 Python 脚本，返回 stdout / stderr / 退出码 */
+    @PostMapping("/code-blocks/run")
+    @RequirePerm(Perm.AGENT_EDIT)
+    public R<JsonNode> runCodeBlock(@RequestBody JsonNode body) {
+        String code = body.path("code").asText("");
+        BizException.check(!code.isBlank(), "代码不能为空");
+        BizException.check(code.length() <= 200_000, "代码超过 200KB");
+        int timeout = Math.max(1, Math.min(60, body.path("timeout").asInt(30)));
+        ObjectNode call = Json.obj().put("code", code).put("timeout", timeout);
+        call.set("input", body.hasNonNull("input") ? body.get("input") : Json.obj());
+        return R.ok(executor.call("POST", "/code/run", call, timeout + 15));
+    }
+
     @Data
     public static class SaveReq {
         private String name;

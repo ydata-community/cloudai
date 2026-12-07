@@ -158,7 +158,7 @@ const tagList = computed(() => meta.value.tags.split(/[,，]/).map((t) => t.trim
 
       <aside class="up-side">
         <div class="guide">
-          <div class="row bold" style="gap: 8px; font-size: 15px"><Lightbulb style="width: 18px" /> 说明指南</div>
+          <div class="row bold" style="gap: 8px; font-size: calc(15px * var(--font-scale, 1))"><Lightbulb style="width: 18px" /> 说明指南</div>
           <ul>
             <li>支持直接选择技能文件夹，或点击选择 zip 压缩包，系统会自动判断并解析目录。</li>
             <li>技能 ID 将自动生成，不需要手动填写；同名技能上传会生成新版本。</li>
@@ -189,7 +189,7 @@ const tagList = computed(() => meta.value.tags.split(/[,，]/).map((t) => t.trim
 .up-grid { display: grid; grid-template-columns: 1fr 380px; gap: 28px; align-items: start; }
 .step { background: var(--bg-muted); border-radius: 18px; padding: 22px; margin-bottom: 22px; }
 .step-head { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 700; margin-bottom: 16px; }
-.num { width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }
+.num { width: 30px; height: 30px; border-radius: 50%; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }
 .picker { background: var(--bg-elev); border-radius: 14px; padding: 14px; }
 .pick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .pick { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 30px 16px; border: 1.5px dashed color-mix(in srgb, var(--primary) 40%, transparent); border-radius: 14px; background: transparent; cursor: pointer; }

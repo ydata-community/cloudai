@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft, MessageSquare, Pencil, RefreshCw, Share2, Save, Code2, Eye, Sparkles, Settings2, SlidersHorizontal, Link2,
   Wrench, Plug, Terminal, Database, Brain, ShieldCheck, KeyRound, Tags, Trash2, Plus, Box, Code, Bot, Check, Loader2, Image,
+  X, FileCode2, CalendarClock, MessagesSquare, Split, AlertTriangle, Radio,
 } from 'lucide-vue-next'
 import { agentApi, refApi, BUILTIN_TOOLS, type AgentRow } from '@/api/agent'
 import { useAuth } from '@/stores/auth'
@@ -20,6 +21,7 @@ import ListPickerModal from '@/components/agent/ListPickerModal.vue'
 import CliPluginModal from '@/components/agent/CliPluginModal.vue'
 import SecretEnvModal from '@/components/agent/SecretEnvModal.vue'
 import ShareAgentModal from '@/components/agent/ShareAgentModal.vue'
+import CodeBlockModal from '@/components/agent/CodeBlockModal.vue'
 import DebugChat from '@/components/chat/DebugChat.vue'
 import { PRESET_AVATARS } from '@/components/ui/avatars'
 import { confirm, toast } from '@/components/ui/toast'
@@ -48,6 +50,7 @@ const skills = ref<any[]>([])
 const stores = ref<any[]>([])
 const agents = ref<any[]>([])
 const creds = ref<any[]>([])
+const refsLoaded = ref(false)
 
 // 弹窗
 const modelOpen = ref(false)
@@ -60,6 +63,8 @@ const secretOpen = ref(false)
 const hooksOpen = ref(false)
 const shareOpen = ref(false)
 const avatarOpen = ref(false)
+const codeOpen = ref(false)
+const codeEditing = ref<any>(null)
 
 const cfg = computed(() => form.value?.config || {})
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== savedJson.value)
@@ -68,7 +73,12 @@ function normalize(a: AgentRow) {
   const c = JSON.parse(JSON.stringify(a.config || {}))
   c.model = { primary: null, fallbacks: [], retry: { enabled: true, times: 3, baseDelay: 5, maxDelay: 60 }, showThinking: false, ...(c.model || {}) }
   c.runtime = { kind: 'claudecode', env: '', maxSessions: 10, sandboxIsolation: false, workspace: '', maxTurns: 40, timeoutSeconds: 1800, temperature: null, ...(c.runtime || {}) }
-  for (const k of ['hooks', 'mcpServers', 'cliPlugins', 'skills', 'memoryStores', 'subAgents', 'envVars', 'metadata']) c[k] = c[k] || []
+  for (const k of ['hooks', 'mcpServers', 'cliPlugins', 'skills', 'memoryStores', 'subAgents', 'envVars', 'metadata', 'codeBlocks']) c[k] = c[k] || []
+  // Hook id 统一成数字并去重，避免「解绑」时因类型不一致或重复项而解不掉
+  c.hooks = [...new Set((c.hooks as any[]).map(Number).filter((n) => Number.isFinite(n) && n > 0))]
+  c.schedule = { sessionMode: c.schedule?.sessionMode === 'merge' ? 'merge' : 'split' }
+  // 消息通道默认合并：和有这个选项之前一样，同一个群一直续写同一个会话
+  c.channel = { sessionMode: c.channel?.sessionMode === 'split' ? 'split' : 'merge' }
   c.builtinTools = c.builtinTools || BUILTIN_TOOLS.map((t) => t.key)
   c.memoryEnabled = !!c.memoryEnabled
   c.prompt = c.prompt || ''
@@ -85,6 +95,7 @@ async function loadRefs() {
   const [m, e, h, p, s, st, ag, cr] = await Promise.all([refApi.models(), refApi.envs(), refApi.hooks(), refApi.plugins(), refApi.skills(), refApi.stores(),
     agentApi.options().catch(() => []), refApi.credentials()])
   models.value = m; envs.value = e; hooks.value = h; plugins.value = p; skills.value = s; stores.value = st; agents.value = ag; creds.value = cr
+  refsLoaded.value = true
 }
 
 async function save() {
@@ -163,15 +174,45 @@ const summary = computed(() => {
   if (c.skills?.length) parts.push(`${c.skills.length} Skills`)
   if (c.mcpServers?.length) parts.push(`${c.mcpServers.length} MCP`)
   if (c.subAgents?.length) parts.push(`${c.subAgents.length} Agents`)
+  if (c.codeBlocks?.length) parts.push(`${c.codeBlocks.length} 代码块`)
   return parts
 })
 
-function hookName(hid: number) { return hooks.value.find((h) => h.id === hid)?.name || `Hook #${hid}` }
-function toggleHook(hid: number) {
-  const arr: number[] = cfg.value.hooks
-  const i = arr.indexOf(hid)
-  i >= 0 ? arr.splice(i, 1) : arr.push(hid)
+// ---------------- Hooks ----------------
+function hookOf(hid: number) { return hooks.value.find((h) => Number(h.id) === Number(hid)) }
+function hookName(hid: number) { return hookOf(hid)?.name || `Hook #${hid}` }
+function isBound(hid: number) { return cfg.value.hooks.some((x: number) => Number(x) === Number(hid)) }
+function unbindHook(hid: number) {
+  // 按值过滤而不是按下标删一个：即使历史数据里有重复项也能一次解绑干净
+  cfg.value.hooks = cfg.value.hooks.filter((x: number) => Number(x) !== Number(hid))
 }
+function toggleHook(hid: number) {
+  if (isBound(hid)) unbindHook(hid)
+  else cfg.value.hooks.push(Number(hid))
+}
+/** 绑定了但 Hook 本身已被删除的 id */
+const staleHooks = computed<number[]>(() => (hooks.value.length || refsLoaded.value ? cfg.value.hooks.filter((h: number) => !hookOf(h)) : []))
+const savedHooks = computed<number[]>(() => {
+  try { return (JSON.parse(savedJson.value || '{}').config?.hooks || []).map(Number) } catch { return [] }
+})
+const hooksDirty = computed(() => {
+  const a = [...cfg.value.hooks].map(Number).sort(), b = [...savedHooks.value].sort()
+  return a.length !== b.length || a.some((v, i) => v !== b[i])
+})
+function closeHooks() {
+  hooksOpen.value = false
+  if (hooksDirty.value) toast.info('Hook 绑定已变更，点击右上角「保存」后生效')
+}
+
+// ---------------- 代码块 ----------------
+function editCode(b?: any) { codeEditing.value = b || null; codeOpen.value = true }
+function saveCode(b: any) {
+  const arr: any[] = cfg.value.codeBlocks
+  const i = arr.findIndex((x) => x.id === b.id)
+  i >= 0 ? arr.splice(i, 1, b) : arr.push(b)
+}
+const otherCodeNames = computed<string[]>(() => cfg.value.codeBlocks.filter((x: any) => x.id !== codeEditing.value?.id).map((x: any) => x.name))
+function codeLines(b: any) { return (b.code || '').split('\n').length }
 </script>
 
 <template>
@@ -279,10 +320,86 @@ function toggleHook(hid: number) {
             </div>
             <div class="hooks-card">
               <Link2 class="hk-ico" /><span class="bold">Hooks</span>
-              <span v-for="h in cfg.hooks" :key="h" class="tag tag-blue">{{ hookName(h) }}</span>
+              <span v-for="h in cfg.hooks" :key="h" class="tag hook-tag" :class="hookOf(h) || !refsLoaded ? 'tag-blue' : 'tag-red'" :title="hookOf(h) || !refsLoaded ? '' : '该 Hook 已被删除，运行时不会执行'">
+                {{ hookOf(h) || !refsLoaded ? hookName(h) : `已删除 #${h}` }}
+                <button v-if="canEdit" type="button" class="hook-x" title="解绑" :aria-label="`解绑 ${hookName(h)}`" @click="unbindHook(h)"><X /></button>
+              </span>
+              <span v-if="!cfg.hooks.length" class="small faint">未绑定</span>
+              <span v-if="hooksDirty" class="tag tag-orange tag-round">绑定已变更 · 待保存</span>
               <div class="spacer" />
               <button class="btn" @click="hooksOpen = true">配置 Hooks</button>
             </div>
+          </ConfigSection>
+
+          <!-- 代码块 -->
+          <ConfigSection title="代码块" :icon="FileCode2" tone="blue" :count="cfg.codeBlocks.length" addable @add="editCode()">
+            <div class="sub-head"><span>PYTHON 脚本</span><span class="faint">保存后 Agent 可作为工具 code_&lt;名称&gt; 调用</span></div>
+            <div v-if="cfg.codeBlocks.length" class="items">
+              <div v-for="(b, i) in cfg.codeBlocks" :key="b.id || i" class="item code-item" :class="{ off: !b.enabled }" @click="editCode(b)">
+                <div class="code-ico"><FileCode2 /></div>
+                <div style="flex: 1; min-width: 0">
+                  <div class="row" style="gap: 6px">
+                    <span class="bold mono ellipsis">{{ b.name }}</span>
+                    <span class="tag tag-round">Python</span>
+                    <span class="tiny faint mono">{{ codeLines(b) }} 行</span>
+                  </div>
+                  <div class="tiny muted ellipsis">{{ b.description || '未填写描述（建议说明何时调用、需要哪些参数）' }}</div>
+                </div>
+                <span @click.stop><Switch v-model="b.enabled" size="sm" /></span>
+                <button class="icon-btn sm" title="编辑" @click.stop="editCode(b)"><Pencil /></button>
+                <button class="icon-btn sm danger" title="删除" @click.stop="cfg.codeBlocks.splice(i, 1)"><Trash2 /></button>
+              </div>
+            </div>
+            <div v-else class="empty-box">
+              <div class="bold" style="color: var(--text); margin-bottom: 4px">还没有代码块</div>
+              可以创建多个 Python 脚本（数据处理、格式转换、调用接口等），Agent 会在需要时调用。
+              <div style="margin-top: 10px"><button class="btn btn-sm btn-soft" @click="editCode()"><Plus /> 新建代码块</button></div>
+            </div>
+          </ConfigSection>
+
+          <!-- 会话方式：定时任务和消息通道各选一次，两边互不影响 -->
+          <ConfigSection title="会话方式" :icon="MessagesSquare" tone="cyan">
+            <div class="sub-label"><CalendarClock /> 定时任务</div>
+            <div class="mode-cards">
+              <button type="button" class="mode-card" :class="{ on: cfg.schedule.sessionMode === 'split' }" @click="cfg.schedule.sessionMode = 'split'">
+                <span class="mode-ico"><Split /></span>
+                <span class="mode-main">
+                  <span class="bold">每次执行拆分为独立对话</span>
+                  <span class="tiny muted">每次触发都新建一个会话，互不影响，便于单独回看与评测</span>
+                </span>
+                <span class="radio" />
+              </button>
+              <button type="button" class="mode-card" :class="{ on: cfg.schedule.sessionMode === 'merge' }" @click="cfg.schedule.sessionMode = 'merge'">
+                <span class="mode-ico"><MessagesSquare /></span>
+                <span class="mode-main">
+                  <span class="bold">所有沟通放入同一个对话</span>
+                  <span class="tiny muted">同一个定时任务的每次执行都续写在一个会话里，Agent 能看到之前的上下文</span>
+                </span>
+                <span class="radio" />
+              </button>
+            </div>
+            <div class="tiny muted" style="margin-top: 8px">对该 Agent 的全部定时任务生效，保存后从下一次触发开始。<RouterLink to="/schedules">管理定时任务</RouterLink></div>
+
+            <div class="sub-label" style="margin-top: 18px"><Radio /> 消息通道（飞书群聊、私聊，Webhook）</div>
+            <div class="mode-cards">
+              <button type="button" class="mode-card" :class="{ on: cfg.channel.sessionMode === 'split' }" @click="cfg.channel.sessionMode = 'split'">
+                <span class="mode-ico"><Split /></span>
+                <span class="mode-main">
+                  <span class="bold">每次提问拆分为独立对话</span>
+                  <span class="tiny muted">每条新消息都新建一个会话，互不影响；在飞书里回复某次回答继续追问时，续写那一次的对话</span>
+                </span>
+                <span class="radio" />
+              </button>
+              <button type="button" class="mode-card" :class="{ on: cfg.channel.sessionMode === 'merge' }" @click="cfg.channel.sessionMode = 'merge'">
+                <span class="mode-ico"><MessagesSquare /></span>
+                <span class="mode-main">
+                  <span class="bold">所有沟通放入同一个对话</span>
+                  <span class="tiny muted">同一个群（或私聊）里的消息都续写在一个会话里，Agent 能看到之前的上下文</span>
+                </span>
+                <span class="radio" />
+              </button>
+            </div>
+            <div class="tiny muted" style="margin-top: 8px">对绑定该 Agent 的全部消息通道生效，保存后从下一条消息开始。<RouterLink to="/channels">管理消息通道</RouterLink></div>
           </ConfigSection>
 
           <!-- 工具与 MCP -->
@@ -469,22 +586,35 @@ function toggleHook(hid: number) {
     <SecretEnvModal :open="secretOpen" :used="secretVars" @close="secretOpen = false" @add="(v) => { cfg.envVars.push(v); loadRefs() }" />
     <ShareAgentModal :agent="shareOpen ? agent : null" @close="shareOpen = false" />
 
-    <Modal :open="hooksOpen" title="配置 Hooks" subtitle="选择要绑定到该 Agent 的 Hook（在 Plugins → Hooks 中维护）。" width="480px" @close="hooksOpen = false">
-      <div v-for="h in hooks" :key="h.id" class="hook-opt" :class="{ on: cfg.hooks.includes(h.id) }" @click="toggleHook(h.id)">
-        <span class="cb"><Check v-if="cfg.hooks.includes(h.id)" /></span>
-        <div><div class="bold">{{ h.name }}</div><div class="tiny muted">{{ h.description }}</div></div>
+    <Modal :open="hooksOpen" title="配置 Hooks" subtitle="勾选即绑定，取消勾选即解绑（在 Plugins → Hooks 中维护 Hook）。保存 Agent 后立即对新旧会话生效。" width="480px" @close="closeHooks">
+      <div v-for="h in hooks" :key="h.id" class="hook-opt" :class="{ on: isBound(h.id) }" @click="toggleHook(h.id)">
+        <span class="cb"><Check v-if="isBound(h.id)" /></span>
+        <div style="flex: 1; min-width: 0"><div class="bold">{{ h.name }}</div><div class="tiny muted">{{ h.description }}</div></div>
+        <span v-if="isBound(h.id)" class="tag tag-blue tag-round">已绑定</span>
       </div>
       <div v-if="!hooks.length" class="empty-box">还没有 Hook，<RouterLink to="/plugins/hooks">去创建</RouterLink></div>
-      <template #footer><button class="btn btn-primary" @click="hooksOpen = false">完成</button></template>
+      <div v-if="staleHooks.length" class="stale">
+        <div class="row small" style="gap: 6px; margin-bottom: 8px"><AlertTriangle style="width: 14px" /> 以下绑定指向已删除的 Hook，运行时不会执行，建议移除</div>
+        <div v-for="h in staleHooks" :key="h" class="row" style="justify-content: space-between; margin-bottom: 4px">
+          <span class="mono small">Hook #{{ h }}</span>
+          <button class="btn btn-sm btn-danger-ghost" @click="unbindHook(h)"><Trash2 /> 移除</button>
+        </div>
+      </div>
+      <template #footer>
+        <span v-if="hooksDirty" class="tiny" style="margin-right: auto; color: var(--orange-text)">绑定已变更，保存 Agent 后生效</span>
+        <button class="btn btn-primary" @click="closeHooks">完成</button>
+      </template>
     </Modal>
 
-    <Modal :open="avatarOpen" title="更换头像" width="400px" @close="avatarOpen = false">
+    <CodeBlockModal :open="codeOpen" :block="codeEditing" :names="otherCodeNames" @close="codeOpen = false" @save="saveCode" />
+
+    <Modal :open="avatarOpen" title="更换头像" width="480px" @close="avatarOpen = false">
       <div class="presets">
-        <button v-for="(p, i) in PRESET_AVATARS" :key="i" class="preset" :class="{ on: form.avatar === `preset:${i}` }" @click="form.avatar = `preset:${i}`; avatarOpen = false">
-          <AgentAvatar name="" :avatar="`preset:${i}`" :size="40" :radius="10" />
+        <button v-for="(p, i) in PRESET_AVATARS" :key="p.key" class="preset" :class="{ on: form.avatar === `preset:${i}` }" :title="p.name" :aria-label="p.name" @click="form.avatar = `preset:${i}`; avatarOpen = false">
+          <AgentAvatar name="" :avatar="`preset:${i}`" :size="48" :radius="12" />
         </button>
-        <button class="preset" :class="{ on: !form.avatar }" @click="form.avatar = ''; avatarOpen = false">
-          <AgentAvatar :name="form.name" avatar="" :size="40" :radius="10" />
+        <button class="preset" :class="{ on: !form.avatar }" title="用名称首字" aria-label="用名称首字" @click="form.avatar = ''; avatarOpen = false">
+          <AgentAvatar :name="form.name" avatar="" :size="48" :radius="12" />
         </button>
       </div>
       <p class="hint" style="margin-top: 10px"><Image style="width: 12px" /> 也可在创建时上传图片作为头像</p>
@@ -516,7 +646,8 @@ function toggleHook(hid: number) {
 .prompt-preview { padding: 16px 18px 40px; }
 .prompt-preview :deep(pre) { background: var(--bg-muted); color: var(--text-2); border: 1px solid var(--border); }
 .config-body { padding: 14px; }
-.sub-label { font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 8px; }
+.sub-label { font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.sub-label svg { width: 14px; height: 14px; color: var(--text-3); }
 .model-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; transition: border-color .15s; }
 .model-card:hover { border-color: var(--purple); }
 .mc-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--purple-soft); color: var(--purple-text); display: flex; align-items: center; justify-content: center; }
@@ -525,6 +656,26 @@ function toggleHook(hid: number) {
 .iso { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; white-space: nowrap; }
 .hooks-card { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; flex-wrap: wrap; }
 .hk-ico { width: 15px; height: 15px; color: var(--text-3); }
+.hook-tag { gap: 2px; padding-right: 3px; }
+.hook-x { width: 16px; height: 16px; border: none; background: transparent; border-radius: 4px; cursor: pointer; color: inherit; opacity: .6; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.hook-x:hover { opacity: 1; background: rgba(0, 0, 0, .08); }
+.hook-x svg { width: 11px; height: 11px; }
+.stale { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red-text); }
+.code-item { cursor: pointer; transition: background .12s; }
+.code-item:hover { background: var(--bg-hover); }
+.code-item.off .bold, .code-item.off .code-ico { opacity: .5; }
+.code-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--primary-soft); color: var(--primary-text); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.code-ico svg { width: 16px; height: 16px; }
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+.mode-card:hover { border-color: var(--border-strong); }
+.mode-card.on { border-color: var(--primary); background: var(--primary-soft); }
+.mode-ico { width: 30px; height: 30px; border-radius: 9px; background: var(--cyan-soft); color: var(--cyan-text); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.mode-ico svg { width: 15px; height: 15px; }
+.mode-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex-shrink: 0; margin-top: 2px; position: relative; }
+.mode-card.on .radio { border-color: var(--primary); }
+.mode-card.on .radio::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--primary); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 4px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-muted); color: var(--text-4); cursor: pointer; font-size: 12px; text-decoration: line-through; }
 .chip .mono { font-size: 10.5px; opacity: .7; }
@@ -548,9 +699,9 @@ function toggleHook(hid: number) {
 .hook-opt { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; margin-bottom: 8px; }
 .hook-opt.on { border-color: var(--primary); background: var(--primary-soft); }
 .cb { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--border-strong); display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px; }
-.hook-opt.on .cb { background: var(--primary); border-color: var(--primary); color: #fff; }
+.hook-opt.on .cb { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .cb svg { width: 11px; height: 11px; }
-.presets { display: flex; flex-wrap: wrap; gap: 10px; }
-.preset { padding: 3px; border-radius: 12px; border: 2px solid transparent; background: transparent; cursor: pointer; display: flex; }
+.presets { display: grid; grid-template-columns: repeat(7, max-content); justify-content: space-between; gap: 8px 0; }
+.preset { padding: 3px; border-radius: 14px; border: 2px solid transparent; background: transparent; cursor: pointer; display: flex; }
 .preset.on { border-color: var(--primary); }
 </style>

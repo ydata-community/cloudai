@@ -3,8 +3,14 @@
    浅色为默认，[data-theme="dark"] 切换深色；组件只使用变量。
    ============================================================ */
 :root {
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  /* --font-base 是系统默认字体；「主题设置 → 字体」换字体时只改 --font，并把 --font-base 垫在后面兜底 */
+  --font-base: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --font: var(--font-base);
   --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* 字号 / 圆角的缩放系数，由「主题设置」写入（stores/ui.ts）。
+     样式里照常写像素值，构建时会自动乘上这两个系数，见 vite.config.ts */
+  --font-scale: 1;
+  --radius-scale: 1;
 
   --bg: #fafafa;
   --bg-sidebar: #f6f7f9;
@@ -29,6 +35,9 @@
   --primary-soft: #eaf2ff;
   --primary-soft-2: #d6e6ff;
   --primary-text: #0b5ed7;
+  --primary-2: #0f66e8;
+  --primary-rgb: 22, 119, 255;
+  --on-primary: #ffffff;
 
   --green: #12a150;
   --green-soft: #e8f7ee;
@@ -39,12 +48,14 @@
   --red: #e5484d;
   --red-soft: #fdecec;
   --red-text: #c4262c;
-  --purple: #7c5cfa;
-  --purple-soft: #f1edff;
-  --purple-text: #6343e0;
-  --cyan: #0ea5c6;
-  --cyan-soft: #e3f6fa;
-  --cyan-text: #087b95;
+  /* 页面整体只用配色里的两种颜色：原来的紫色、青色点缀统一跟随主色。
+     绿 / 橙 / 红只留给「成功 / 警告 / 错误」这类状态，不要拿来做装饰 */
+  --purple: var(--primary);
+  --purple-soft: var(--primary-soft);
+  --purple-text: var(--primary-text);
+  --cyan: var(--primary);
+  --cyan-soft: var(--primary-soft);
+  --cyan-text: var(--primary-text);
   --yellow-soft: #fff9e6;
   --yellow-border: #f8e2a6;
 
@@ -57,9 +68,32 @@
   --shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
   --shadow-md: 0 6px 16px rgba(16, 24, 40, 0.08), 0 2px 4px rgba(16, 24, 40, 0.04);
   --shadow-lg: 0 20px 48px rgba(16, 24, 40, 0.16), 0 4px 12px rgba(16, 24, 40, 0.06);
-  --ring: 0 0 0 3px rgba(22, 119, 255, 0.18);
+  --ring: 0 0 0 3px rgba(var(--primary-rgb), 0.18);
+
+  /* 导航栏：默认是浅色导航；「主色铺底」时由 stores/ui.ts 按配色覆盖 */
+  --nav-bg: var(--bg-sidebar);
+  --nav-text: var(--text-2);
+  --nav-text-strong: var(--text);
+  --nav-text-dim: var(--text-3);
+  --nav-hover: var(--bg-hover);
+  --nav-active-bg: var(--bg-active);
+  --nav-active-text: var(--primary-text);
+  --nav-border: var(--border);
+  --nav-divider: var(--divider);
+  --nav-elev: var(--bg-elev);
+  --nav-elev-border: var(--border);
+  --nav-brand-bg: var(--primary-soft);
+  --nav-brand-border: var(--primary-soft-2);
+  --nav-accent: var(--primary);
+  --nav-top-active: var(--primary-text);
+  --nav-badge-bg: var(--primary-soft-2);
+  --nav-badge-text: var(--primary-text);
+  --nav-avatar-bg: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  --nav-avatar-text: var(--on-primary);
+  --nav-scroll: var(--border-strong);
 
   --sidebar-w: 216px;
+  --sidebar-rail-w: 56px;
   --topbar-h: 44px;
   color-scheme: light;
 }
@@ -87,6 +121,8 @@
   --primary-soft: #16263f;
   --primary-soft-2: #1d3456;
   --primary-text: #79b0ff;
+  --primary-2: #79b0ff;
+  --primary-rgb: 59, 140, 255;
 
   --green-soft: #12291c;
   --green-text: #4ccf83;
@@ -94,15 +130,12 @@
   --orange-text: #f5a742;
   --red-soft: #321719;
   --red-text: #ff7a7e;
-  --purple-soft: #231d3d;
-  --purple-text: #a48bff;
-  --cyan-soft: #10282e;
-  --cyan-text: #4cc9e4;
   --yellow-soft: #2a2414;
   --yellow-border: #4a3d17;
 
   --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --ring: 0 0 0 3px rgba(var(--primary-rgb), 0.26);
   color-scheme: dark;
 }
 
@@ -173,7 +206,7 @@ p { margin: 0; }
 .btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
-.btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; box-shadow: 0 1px 2px rgba(22,119,255,.25); }
+.btn-primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); box-shadow: 0 1px 2px rgba(var(--primary-rgb), .25); }
 .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn-danger { background: var(--red); border-color: var(--red); color: #fff; }
 .btn-danger:hover { filter: brightness(.95); background: var(--red); }

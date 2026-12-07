@@ -248,7 +248,7 @@ function copyId(id: string) {
 .name-cell .icon-btn { opacity: .55; }
 .name-cell .icon-btn.chat { color: var(--primary); opacity: .8; }
 tr:hover .name-cell .icon-btn { opacity: 1; }
-.fav { width: 13px; height: 13px; color: var(--orange); fill: var(--orange); }
+.fav { width: 13px; height: 13px; color: var(--primary); fill: var(--primary); }
 .model { font-size: 12.5px; font-weight: 600; }
 .caps { display: flex; gap: 6px; flex-wrap: wrap; }
 .cap { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-3); font-family: var(--mono); }

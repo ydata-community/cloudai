@@ -2,7 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/logo-mark.png" />
+    <script>
+      // 标签页图标跟随配色（src/utils/logoTint.ts 的 followFavicon）。
+      // 这里先用上次算好的那张，免得每次打开页面先闪一下原来的蓝色图标。
+      try {
+        var saved = localStorage.getItem('cloudai.favicon')
+        if (saved && saved.indexOf('data:image/png') === 0) document.querySelector('link[rel="icon"]').href = saved
+      } catch (e) {}
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CloudAI · 云原生智能体</title>
   </head>

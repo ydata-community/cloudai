@@ -41,6 +41,7 @@ public class SessionController {
     private final SessionHub hub;
     private final SpaceService spaceService;
     private final ModelService modelService;
+    private final SessionSummaryService summaryService;
 
     @GetMapping
     @RequirePerm(Perm.AGENT_VIEW)
@@ -118,9 +119,57 @@ public class SessionController {
     public R<Void> delete(@PathVariable String id) {
         ChatSession s = load(id);
         BizException.check(!runService.isRunning(id), "会话正在执行，请先停止");
+        remove(s);
+        return R.ok();
+    }
+
+    /** 批量删除历史对话：执行中的会话会被跳过并在结果里说明 */
+    @PostMapping("/batch-delete")
+    @RequirePerm(Perm.SESSION_USE)
+    public R<Map<String, Object>> batchDelete(@RequestBody Map<String, List<String>> body) {
+        List<String> ids = body.getOrDefault("ids", List.of());
+        BizException.check(!ids.isEmpty(), "请选择要删除的会话");
+        BizException.check(ids.size() <= 200, "一次最多删除 200 个会话");
+        int deleted = 0;
+        List<Map<String, String>> skipped = new ArrayList<>();
+        for (String id : new LinkedHashSet<>(ids)) {
+            ChatSession s = sessionMapper.selectById(id);
+            if (s == null || !UserContext.spaceId().equals(s.getSpaceId())) continue;
+            if (runService.isRunning(id)) {
+                skipped.add(Map.of("id", id, "title", Objects.toString(s.getTitle(), ""), "reason", "正在执行"));
+                continue;
+            }
+            remove(s);
+            deleted++;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deleted", deleted);
+        out.put("skipped", skipped);
+        return R.ok(out);
+    }
+
+    /** 删除会话及其事件；已保存到文件中心的产物与对话总结保留（仍可按 Agent 筛选） */
+    private void remove(ChatSession s) {
         eventMapper.delete(new LambdaQueryWrapper<SessionEvent>().eq(SessionEvent::getSessionId, s.getId()));
         sessionMapper.deleteById(s.getId());
-        return R.ok();
+    }
+
+    /** 把历史对话生成一份 Markdown 总结文档，并保存到文件中心（产物文件 · 对话总结） */
+    @PostMapping("/{id}/summary")
+    @RequirePerm(Perm.SESSION_USE)
+    public R<Map<String, Object>> summary(@PathVariable String id, @RequestBody(required = false) Map<String, String> body) {
+        ChatSession s = load(id);
+        BizException.check(!runService.isRunning(id), "会话正在执行，请等待完成后再生成总结");
+        var r = summaryService.summarize(s, body == null ? null : body.get("modelRef"), UserContext.userId());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("content", r.content());
+        out.put("mode", r.mode());
+        out.put("model", r.model());
+        out.put("notice", r.notice());
+        out.put("rounds", r.rounds());
+        out.put("fileId", r.file().getId());
+        out.put("fileName", r.file().getFileName());
+        return R.ok(out);
     }
 
     @Data

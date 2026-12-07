@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from . import config, convert, feishu, knowledge, llm
+from . import codeblocks, config, convert, feishu, knowledge, llm
 from .agent import Run
 from .http_tools import call_cloudlog, call_openapi
 from .mcp import MCPClient, discover
@@ -136,6 +136,15 @@ async def llm_complete(body: dict):
     except llm.LLMError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"text": r.text, "usage": {"input_tokens": r.input_tokens, "output_tokens": r.output_tokens}, "duration_ms": r.duration_ms}
+
+
+# ------------------------------------------------------------------ 代码块试运行
+
+@app.post("/code/run", dependencies=[Depends(auth)])
+async def code_run(body: dict):
+    if not (body.get("code") or "").strip():
+        raise HTTPException(status_code=400, detail="代码不能为空")
+    return await codeblocks.run_once(body["code"], body.get("input"), int(body.get("timeout") or 30))
 
 
 # ------------------------------------------------------------------ 插件

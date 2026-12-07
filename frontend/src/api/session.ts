@@ -46,6 +46,9 @@ export const sessionApi = {
   create: (data: { agentId: string; title?: string; modelRef?: string; runtimeEnv?: string; source?: string }) => http.post<SessionRow>('/sessions', data),
   rename: (id: string, title: string) => http.put(`/sessions/${id}`, { title }),
   remove: (id: string) => http.del(`/sessions/${id}`),
+  batchRemove: (ids: string[]) => http.post<{ deleted: number; skipped: { id: string; title: string; reason: string }[] }>('/sessions/batch-delete', { ids }),
+  /** 把历史对话整理成 Markdown 总结文档（存入文件中心） */
+  summary: (id: string, modelRef?: string) => http.post<{ content: string; mode: 'llm' | 'outline'; model?: string; notice?: string; rounds: number; fileId: string; fileName: string }>(`/sessions/${id}/summary`, { modelRef }, { silent: true }),
   send: (id: string, content: string, fileIds: string[] = [], modelRef?: string) => http.post(`/sessions/${id}/messages`, { content, fileIds, modelRef }),
   stop: (id: string) => http.post(`/sessions/${id}/stop`),
   events: (id: string, after = 0) => http.get<SessionEvent[]>(`/sessions/${id}/events`, { after }),

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { http, session } from '@/api/http'
+import { loadRemotePrefs } from './uiSync'
 
 export interface User { id: number; username: string; email: string; displayName: string; avatar?: string; isAdmin?: boolean }
 export interface SpaceBrief { id: string; name: string; description?: string; type: string; roleCode: string; memberCount: number }
@@ -44,6 +45,8 @@ export const useAuth = defineStore('auth', {
     /** 登录后加载用户、空间列表并确定当前空间 */
     async bootstrap() {
       if (!this.user) this.user = await http.get<User>('/auth/me')
+      // 主题设置跟着账号走：不阻塞后面的加载
+      void loadRemotePrefs()
       await this.loadSpaces()
       this.spaceId = session.spaceId
       if (!this.spaces.find((s) => s.id === this.spaceId)) this.spaceId = this.spaces[0]?.id || ''

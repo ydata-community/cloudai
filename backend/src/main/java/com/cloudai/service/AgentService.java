@@ -5,8 +5,10 @@ import com.cloudai.common.BizException;
 import com.cloudai.common.Json;
 import com.cloudai.entity.Agent;
 import com.cloudai.entity.AgentVersion;
+import com.cloudai.entity.PluginEntities.Hook;
 import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.AgentVersionMapper;
+import com.cloudai.mapper.Mappers.HookMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -19,7 +21,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /** Agent 定义的创建、保存（版本化）与 .md 落盘 */
 @Slf4j
@@ -28,6 +35,7 @@ import java.util.Objects;
 public class AgentService {
     private final AgentMapper agentMapper;
     private final AgentVersionMapper versionMapper;
+    private final HookMapper hookMapper;
     private final ModelService modelService;
     private final Storage storage;
 
@@ -58,6 +66,9 @@ public class AgentService {
         c.set("runtime", Json.obj().put("kind", "claudecode").put("env", "cloudai-cli-runtime").put("maxSessions", 10)
                 .put("sandboxIsolation", false).put("workspace", "").put("maxTurns", 40).put("timeoutSeconds", 1800));
         c.set("hooks", Json.arr());
+        c.set("codeBlocks", Json.arr());
+        c.set("schedule", Json.obj().put("sessionMode", "split"));
+        c.set("channel", Json.obj().put("sessionMode", "merge"));
         ArrayNode tools = Json.arr();
         AgentResolver.DEFAULT_TOOLS.forEach(tools::add);
         c.set("builtinTools", tools);
@@ -87,6 +98,7 @@ public class AgentService {
         a.setStatus("available");
         a.setVersion(1);
         a.setConfig(config == null ? defaultConfig(spaceId) : config);
+        sanitize(a);
         a.setModelRef(a.getConfig().path("model").path("primary").asText(null));
         agentMapper.insert(a);
         snapshot(a, ownerId, "创建");
@@ -97,6 +109,7 @@ public class AgentService {
     /** 保存配置：版本 +1，写快照与 .md */
     @Transactional
     public Agent save(Agent a, long userId, String note) {
+        sanitize(a);
         a.setVersion(a.getVersion() + 1);
         a.setModelRef(a.getConfig().path("model").path("primary").asText(null));
         a.setUpdatedAt(LocalDateTime.now());
@@ -104,6 +117,83 @@ public class AgentService {
         snapshot(a, userId, note);
         writeMarkdown(a);
         return a;
+    }
+
+    public static final String CODE_BLOCK_NAME = "^[a-zA-Z_][a-zA-Z0-9_]{0,39}$";
+
+    /**
+     * 保存前清洗配置里的引用，保证「解绑」后的状态确定：
+     * Hooks 去重并丢弃已删除 / 非本空间的 id；代码块校验名称并规范字段；定时任务会话模式只允许 split / merge。
+     */
+    public void sanitize(Agent a) {
+        if (!(a.getConfig() instanceof ObjectNode c)) return;
+        ArrayNode hooks = Json.arr();
+        Set<Long> seen = new LinkedHashSet<>();
+        for (JsonNode h : c.path("hooks")) {
+            long id = h.asLong(0);
+            if (id <= 0 || !seen.add(id)) continue;
+            Hook hk = hookMapper.selectById(id);
+            if (hk != null && a.getSpaceId().equals(hk.getSpaceId())) hooks.add(id);
+        }
+        c.set("hooks", hooks);
+
+        ArrayNode blocks = Json.arr();
+        Set<String> names = new HashSet<>();
+        for (JsonNode b : c.path("codeBlocks")) {
+            String name = b.path("name").asText("").trim();
+            BizException.check(name.matches(CODE_BLOCK_NAME), "代码块名称须以字母或下划线开头，只能包含字母、数字、下划线（最长 40 个字符）：" + name);
+            BizException.check(names.add(name.toLowerCase()), "代码块名称重复：" + name);
+            String code = b.path("code").asText("");
+            BizException.check(code.length() <= 200_000, "代码块 " + name + " 超过 200KB");
+            ObjectNode n = Json.obj();
+            String bid = b.path("id").asText("");
+            n.put("id", bid.isBlank() ? Json.uuid() : bid);
+            n.put("name", name);
+            n.put("description", b.path("description").asText(""));
+            n.put("language", "python");
+            n.put("code", code);
+            n.put("enabled", b.path("enabled").asBoolean(true));
+            n.put("timeout", Math.max(5, Math.min(600, b.path("timeout").asInt(60))));
+            blocks.add(n);
+        }
+        BizException.check(blocks.size() <= 30, "代码块最多 30 个");
+        c.set("codeBlocks", blocks);
+
+        String mode = c.path("schedule").path("sessionMode").asText("split");
+        c.set("schedule", Json.obj().put("sessionMode", "merge".equals(mode) ? "merge" : "split"));
+        // 消息通道（飞书、Webhook）的会话方式。默认 merge：和有这个选项之前一样，同一个群一直续写同一个会话
+        String channelMode = c.path("channel").path("sessionMode").asText("merge");
+        c.set("channel", Json.obj().put("sessionMode", "split".equals(channelMode) ? "split" : "merge"));
+    }
+
+    /** 当前绑定了某个 Hook 的 Agent（以 Agent 当前配置为准） */
+    public List<Agent> agentsBoundToHook(String spaceId, long hookId) {
+        List<Agent> out = new ArrayList<>();
+        for (Agent a : agentMapper.selectList(new LambdaQueryWrapper<Agent>().eq(Agent::getSpaceId, spaceId))) {
+            if (a.getConfig() == null) continue;
+            for (JsonNode h : a.getConfig().path("hooks")) {
+                if (h.asLong(0) == hookId) {
+                    out.add(a);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 解绑：从 Agent 当前配置里移除 Hook 并保存为新版本 */
+    @Transactional
+    public Agent unbindHook(Agent a, long hookId, long userId, String hookName) {
+        if (!(a.getConfig() instanceof ObjectNode c)) return a;
+        ArrayNode kept = Json.arr();
+        boolean hit = false;
+        for (JsonNode h : c.path("hooks")) {
+            if (h.asLong(0) == hookId) hit = true;
+            else kept.add(h);
+        }
+        if (!hit) return a;
+        c.set("hooks", kept);
+        return save(a, userId, "解绑 Hook：" + hookName);
     }
 
     private void snapshot(Agent a, long userId, String note) {

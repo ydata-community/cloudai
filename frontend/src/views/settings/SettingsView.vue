@@ -23,7 +23,7 @@ const nav = [
   <div class="settings">
     <aside class="s-nav">
       <div class="row" style="gap: 8px; padding: 0 6px 14px">
-        <h1 class="page-title" style="font-size: 18px">空间配置</h1>
+        <h1 class="page-title" style="font-size: calc(18px * var(--font-scale, 1))">空间配置</h1>
         <span class="tag tag-round">{{ auth.space?.type === 'personal' ? '个人空间' : '团队空间' }}</span>
       </div>
       <div v-for="g in nav" :key="g.group" class="s-group">

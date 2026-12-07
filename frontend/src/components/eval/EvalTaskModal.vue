@@ -295,6 +295,6 @@ async function save() {
 .mode.on { border-color: var(--primary); background: var(--primary-soft); }
 .mode.on svg { color: var(--primary); }
 .next { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; font-size: 13px; flex-wrap: wrap; }
-.next svg { width: 16px; height: 16px; color: var(--green); }
+.next svg { width: 16px; height: 16px; color: var(--primary); }
 .next.bad svg { color: var(--red); }
 </style>
