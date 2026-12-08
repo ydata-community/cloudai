@@ -18,7 +18,9 @@ import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.MessageChannelMapper;
 import com.cloudai.mapper.Mappers.ScheduleRunMapper;
 import com.cloudai.mapper.Mappers.ScheduleTaskMapper;
+import com.cloudai.service.DependencyService;
 import com.cloudai.service.ScheduleService;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +40,7 @@ public class ScheduleController {
     private final MessageChannelMapper channelMapper;
     private final UserMapper userMapper;
     private final ScheduleService scheduleService;
+    private final DependencyService dependencyService;
 
     @GetMapping
     @RequirePerm(Perm.SCHEDULE_VIEW)
@@ -79,6 +82,7 @@ public class ScheduleController {
         m.put("enabled", t.getEnabled());
         m.put("retryTimes", t.getRetryTimes());
         m.put("receivers", t.getReceivers());
+        m.put("dependencies", t.getDependencies());
         m.put("cronMode", t.getCronMode());
         m.put("cron", t.getCron());
         m.put("timezone", t.getTimezone());
@@ -99,6 +103,8 @@ public class ScheduleController {
         private Boolean enabled;
         private Integer retryTimes;
         private JsonNode receivers;
+        /** 上游依赖配置，见 DependencyService；空或无 items = 不依赖 */
+        private JsonNode dependencies;
         private String cronMode;
         private String cron;
         private String timezone;
@@ -145,6 +151,7 @@ public class ScheduleController {
         t.setEnabled(r.enabled == null || r.enabled);
         t.setRetryTimes(r.retryTimes == null ? 0 : Math.max(0, Math.min(5, r.retryTimes)));
         t.setReceivers(r.receivers);
+        t.setDependencies(dependencyService.normalize(t.getSpaceId(), r.dependencies));
         t.setCronMode(r.cronMode == null ? "cron" : r.cronMode);
         t.setTimezone(r.timezone == null || r.timezone.isBlank() ? "Asia/Shanghai" : r.timezone);
         t.setCron(r.cron == null ? "" : r.cron.trim().replaceAll("\\s+", " "));
@@ -173,8 +180,38 @@ public class ScheduleController {
 
     @PostMapping("/{id}/trigger")
     @RequirePerm(Perm.SCHEDULE_EDIT)
-    public R<ScheduleRun> trigger(@PathVariable Long id) {
-        return R.ok(scheduleService.fire(load(id), LocalDateTime.now(), true));
+    public R<ScheduleRun> trigger(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean skipDependencies) {
+        return R.ok(scheduleService.fire(load(id), LocalDateTime.now(), true, skipDependencies));
+    }
+
+    /** 放行一条等待上游的记录：不再检查依赖，立即执行 */
+    @PostMapping("/{id}/runs/{runId}/release")
+    @RequirePerm(Perm.SCHEDULE_EDIT)
+    public R<ScheduleRun> releaseRun(@PathVariable Long id, @PathVariable Long runId) {
+        return R.ok(scheduleService.releaseWaiting(load(id), runId));
+    }
+
+    /** 取消一条等待上游的记录 */
+    @PostMapping("/{id}/runs/{runId}/cancel")
+    @RequirePerm(Perm.SCHEDULE_EDIT)
+    public R<ScheduleRun> cancelRun(@PathVariable Long id, @PathVariable Long runId) {
+        return R.ok(scheduleService.cancelWaiting(load(id), runId));
+    }
+
+    /** 编辑弹窗「检测一次」：按当前时间计算业务日期，立即检查各上游依赖 */
+    @PostMapping("/dependency/check")
+    @RequirePerm(Perm.SCHEDULE_EDIT)
+    public R<Map<String, Object>> checkDependencies(@RequestBody Map<String, JsonNode> body) {
+        JsonNode deps = dependencyService.normalize(UserContext.spaceId(), body.get("dependencies"));
+        BizException.check(deps != null, "请先添加上游依赖");
+        String tz = body.get("timezone") == null || body.get("timezone").asText().isBlank() ? "Asia/Shanghai" : body.get("timezone").asText();
+        LocalDateTime now = LocalDateTime.now();
+        ArrayNode results = dependencyService.check(UserContext.spaceId(), deps, now, tz);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bizdate", DependencyService.bizdate(now, tz, deps.path("bizdateOffset").asInt(-1)).toString());
+        out.put("outcome", DependencyService.evaluate(deps, results).name().toLowerCase());
+        out.put("results", results);
+        return R.ok(out);
     }
 
     @GetMapping("/{id}/runs")

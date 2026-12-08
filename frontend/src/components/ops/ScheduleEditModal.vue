@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bot, Plus, Trash2, CheckCircle2, X, MessagesSquare, Split } from 'lucide-vue-next'
+import { Bot, Plus, Trash2, CheckCircle2, X, MessagesSquare, Split, Radar } from 'lucide-vue-next'
 import Modal from '@/components/ui/Modal.vue'
 import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
-import { scheduleApi, channelApi } from '@/api/schedule'
+import { scheduleApi, channelApi, DEP_PLATFORMS, DEP_STATE, defaultDependencies } from '@/api/schedule'
 import { optionApi } from '@/api/session'
 import { http } from '@/api/http'
 import { toast } from '@/components/ui/toast'
@@ -28,6 +28,11 @@ const monthDay = ref(1)
 const customCron = ref('0 * * * *')
 const next = ref<string[]>([])
 const saving = ref(false)
+/** 上游依赖（Heart / DataWorks 任务，经本空间的 MCP 源检查） */
+const deps = ref<any>(defaultDependencies())
+const mcpSources = ref<any[]>([])
+const checking = ref(false)
+const checkRes = ref<{ bizdate: string; outcome: string; results: any[] } | null>(null)
 
 const MODES = [
   { k: 'hourly', l: '每小时' }, { k: 'daily', l: '每天' }, { k: 'workday', l: '工作日' },
@@ -37,11 +42,14 @@ const WEEK = ['日', '一', '二', '三', '四', '五', '六']
 
 watch(() => props.open, async (v) => {
   if (!v) return
-  const [a, e, c] = await Promise.all([optionApi.agents(), optionApi.envs(), channelApi.options().catch(() => [])])
+  const [a, e, c, m] = await Promise.all([optionApi.agents(), optionApi.envs(), channelApi.options().catch(() => []), scheduleApi.mcpSources().catch(() => [])])
   agents.value = a
   envs.value = e
   channels.value = c.filter((x: any) => x.type === 'feishu')
+  mcpSources.value = m
+  checkRes.value = null
   const t = props.task
+  deps.value = t?.dependencies?.items?.length ? fromSaved(t.dependencies) : defaultDependencies()
   f.value = t
     ? { name: t.name, agentId: t.agentId, agentVersion: t.agentVersion ?? '', runtimeEnv: t.runtimeEnv || '', prompt: t.prompt, enabled: t.enabled, retryTimes: t.retryTimes, receivers: JSON.parse(JSON.stringify(t.receivers || [])) }
     : { name: '', agentId: a[0]?.id || '', agentVersion: '', runtimeEnv: e.find((x) => x.isDefault)?.name || '', prompt: '', enabled: true, retryTimes: 1, receivers: [] }
@@ -99,15 +107,81 @@ function addReceiver() {
   f.value.receivers.push({ channelId: channels.value[0]?.id || '', chatId: '', notifyResult: true, notifyFailure: false })
 }
 
+function addDep() {
+  if (deps.value.items.length >= 20) return toast.warning('上游依赖最多 20 个')
+  deps.value.items.push({ platform: 'heart', pluginId: mcpSources.value[0]?.id ?? '', taskKey: '', projectId: '', bizdateOffset: -1, cycleNo: '', acceptRerun: true, toolName: '', bizdateFormat: 'ms', extraArgs: '' })
+  checkRes.value = null
+}
+/** 额外参数：界面上是 JSON 文本，保存时转成对象；空返回 null，解析失败返回 undefined */
+function parseExtra(v: any): Record<string, any> | null | undefined {
+  if (v == null || String(v).trim() === '') return null
+  if (typeof v === 'object') return v
+  try {
+    const o = JSON.parse(String(v))
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : undefined
+  } catch {
+    return undefined
+  }
+}
+/** 已保存的依赖配置 → 编辑态（额外参数转回 JSON 文本，补齐缺省字段） */
+function fromSaved(saved: any) {
+  const d = { ...defaultDependencies(), ...JSON.parse(JSON.stringify(saved)) }
+  d.items = (d.items || []).map((x: any) => ({
+    toolName: '', bizdateFormat: 'ms', acceptRerun: true, projectId: '', ...x,
+    cycleNo: x.cycleNo ?? '',
+    extraArgs: x.extraArgs && typeof x.extraArgs === 'object' ? JSON.stringify(x.extraArgs) : (x.extraArgs || ''),
+  }))
+  return d
+}
+function depsPayload() {
+  const d = deps.value
+  if (!d.items.length) return null
+  return {
+    ...d,
+    items: d.items.map((x: any) => {
+      const it: any = { ...x, taskKey: String(x.taskKey || '').trim(), cycleNo: x.cycleNo === '' || x.cycleNo == null ? null : Number(x.cycleNo) }
+      const tool = String(x.toolName || '').trim()
+      if (tool) it.toolName = tool
+      else delete it.toolName
+      const extra = parseExtra(x.extraArgs)
+      if (extra && Object.keys(extra).length) it.extraArgs = extra
+      else delete it.extraArgs
+      if (x.platform !== 'dataworks') { delete it.bizdateFormat; delete it.extraArgs }
+      return it
+    }),
+  }
+}
+function depsInvalid(): string {
+  for (const [i, x] of deps.value.items.entries()) {
+    if (!x.pluginId) return `第 ${i + 1} 个依赖未选择 MCP 源`
+    if (!String(x.taskKey || '').trim()) return `第 ${i + 1} 个依赖未填写${x.platform === 'heart' ? '任务编码' : '节点 ID'}`
+    if (x.platform === 'dataworks' && !String(x.projectId || '').trim()) return `第 ${i + 1} 个依赖未填写 DataWorks 项目 ID`
+    if (x.platform === 'dataworks' && parseExtra(x.extraArgs) === undefined) return `第 ${i + 1} 个依赖的额外参数不是合法的 JSON 对象`
+  }
+  return ''
+}
+async function checkDeps() {
+  const bad = depsInvalid()
+  if (bad) return toast.warning(bad)
+  checking.value = true
+  try { checkRes.value = await scheduleApi.checkDependencies(depsPayload()) } finally { checking.value = false }
+}
+function resultOf(i: number) {
+  return checkRes.value?.results.find((r) => r.key === String(i))
+}
+const OUTCOME: Record<string, string> = { ready: '全部就绪，到点会直接执行', waiting: '尚未就绪，到点后会等待上游', failed: '上游失败' }
+
 async function save() {
   const v = f.value
   if (!v.name.trim()) return toast.warning('请填写任务名')
   if (!v.agentId) return toast.warning('请选择 Agent')
   if (!v.prompt.trim()) return toast.warning('请填写任务说明')
   if (!next.value.length) return toast.warning('Cron 表达式无效')
+  const bad = depsInvalid()
+  if (bad) return toast.warning(bad)
   saving.value = true
   try {
-    const data = { ...v, agentVersion: v.agentVersion === '' ? null : v.agentVersion, cron: cron.value, cronMode: mode.value, timezone: 'Asia/Shanghai' }
+    const data = { ...v, agentVersion: v.agentVersion === '' ? null : v.agentVersion, cron: cron.value, cronMode: mode.value, timezone: 'Asia/Shanghai', dependencies: depsPayload() }
     if (props.task) await scheduleApi.update(props.task.id, data)
     else await scheduleApi.create(data)
     toast.success('已保存')
@@ -120,6 +194,13 @@ async function save() {
 const agentOptions = computed(() => agents.value.map((a) => ({ label: a.name, value: a.id, sub: a.identifier })))
 const versionOptions = computed(() => [{ label: '最新版本', value: '' }, ...versions.value.map((x: any) => ({ label: `v${x.version}`, value: x.version, sub: x.note || '' }))])
 const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, ...envs.value.map((e) => ({ label: e.name, value: e.name }))])
+const mcpOptions = computed(() => mcpSources.value.map((p) => ({ label: p.name || p.pluginKey || `#${p.id}`, value: p.id })))
+const OFFSETS = [0, -1, -2, -3, -7].map((n) => ({ label: n === 0 ? 'T+0（当天）' : `T${n}`, value: n }))
+const BIZDATE_FORMATS = [
+  { label: '业务日期传毫秒时间戳', value: 'ms' },
+  { label: '业务日期传 yyyy-MM-dd', value: 'yyyy-MM-dd' },
+  { label: '业务日期传 yyyyMMdd', value: 'yyyyMMdd' },
+]
 </script>
 
 <template>
@@ -155,6 +236,60 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
         <button class="icon-btn sm danger" @click="f.receivers.splice(i, 1)"><Trash2 /></button>
       </div>
       <div v-if="!f.receivers.length" class="empty-box" style="margin-bottom: 14px">{{ channels.length ? '未配置消息接收方，执行完成后仅保留执行记录' : '空间内还没有飞书通道，可先在「消息通道」中创建' }}</div>
+    </fieldset>
+
+    <fieldset class="fieldset">
+      <legend>上游依赖</legend>
+      <div class="row" style="justify-content: space-between; align-items: flex-start; margin-bottom: 8px">
+        <div>
+          <div class="label">依赖离线任务</div>
+          <div class="hint">到点后先检查上游任务在对应业务日期是否成功（只认 SUCCESS），就绪后再执行。通过本空间的 MCP 源查询 Heart / DataWorks。任务说明里可用 <code>${bizdate}</code>（yyyy-MM-dd）、<code>${bizdate_compact}</code>（yyyyMMdd）引用业务日期。</div>
+        </div>
+        <button class="btn" @click="addDep"><Plus /> 添加依赖</button>
+      </div>
+      <div v-for="(d, i) in deps.items" :key="i" class="dep">
+        <div class="dep-row">
+          <Select v-model="d.platform" :options="DEP_PLATFORMS" style="width: 120px" />
+          <Select v-model="d.pluginId" :options="mcpOptions" placeholder="选择 MCP 源" style="width: 170px" />
+          <input v-if="d.platform === 'dataworks'" v-model="d.projectId" class="input mono" style="width: 110px" placeholder="项目 ID" />
+          <input v-model="d.taskKey" class="input mono" style="flex: 1" :placeholder="d.platform === 'heart' ? 'Heart 任务编码，如 dwd_order_di' : 'DataWorks 节点 ID'" />
+          <Select v-model="d.bizdateOffset" :options="OFFSETS" style="width: 120px" />
+          <button class="icon-btn sm danger" @click="deps.items.splice(i, 1); checkRes = null"><Trash2 /></button>
+        </div>
+        <div v-if="d.platform === 'heart'" class="dep-row sub">
+          <input v-model="d.cycleNo" type="number" min="0" class="input" style="width: 150px" placeholder="周期号（小时任务）" />
+          <Switch v-model="d.acceptRerun" size="sm" label="调度实例失败后，接受重跑成功" />
+        </div>
+        <div v-if="d.platform === 'dataworks'" class="dep-row sub">
+          <span class="tiny muted" style="white-space: nowrap">高级</span>
+          <input v-model="d.toolName" class="input mono" style="width: 180px" placeholder="工具名，默认 ListInstances" title="官方 MCP Server 中查询实例的工具名，以「工具集成」里发现到的为准" />
+          <Select v-model="d.bizdateFormat" :options="BIZDATE_FORMATS" style="width: 200px" />
+          <input v-model="d.extraArgs" class="input mono" style="flex: 1" placeholder='额外参数 JSON，如 {"Env":"Prod"}' title="会合并进调用参数，同名时覆盖默认的 ProjectId / TaskId / Bizdate" />
+        </div>
+        <div v-if="resultOf(i)" class="dep-res">
+          <span class="tag tag-round" :class="DEP_STATE[resultOf(i).state]?.tone">{{ DEP_STATE[resultOf(i).state]?.label || resultOf(i).state }}</span>
+          <span class="muted">业务日期 {{ resultOf(i).bizdate }}</span>
+          <span v-if="resultOf(i).rawStatus" class="mono">{{ resultOf(i).rawStatus }}</span>
+          <span class="ellipsis">{{ resultOf(i).detail }}</span>
+        </div>
+      </div>
+      <div v-if="!deps.items.length" class="empty-box" style="margin-bottom: 14px">{{ mcpSources.length ? '未配置上游依赖，到点直接执行' : '空间内还没有 MCP 工具源，可先在「工具集成」中注册 Heart / DataWorks 的 MCP Server' }}</div>
+      <template v-else>
+        <div class="form-row-3">
+          <div class="field"><label>满足条件</label><Select v-model="deps.mode" :options="[{ label: '全部依赖成功', value: 'all' }, { label: '任一依赖成功', value: 'any' }]" /></div>
+          <div class="field"><label>上游失败时</label><Select v-model="deps.onUpstreamFailed" :options="[{ label: '本次执行失败', value: 'fail' }, { label: '继续等待（重跑成功后放行）', value: 'wait' }]" /></div>
+          <div class="field"><label>等待超时后</label><Select v-model="deps.onTimeout" :options="[{ label: '记为失败', value: 'fail' }, { label: '跳过本次', value: 'skip' }, { label: '照常执行', value: 'run' }]" /></div>
+        </div>
+        <div class="form-row-3">
+          <div class="field"><label>最长等待（分钟）</label><input v-model.number="deps.timeoutMinutes" type="number" min="5" max="2880" class="input" /></div>
+          <div class="field"><label>检查间隔（秒）</label><input v-model.number="deps.pollSeconds" type="number" min="30" max="3600" class="input" /></div>
+          <div class="field"><label>任务业务日期</label><Select v-model="deps.bizdateOffset" :options="OFFSETS" /></div>
+        </div>
+        <div class="row" style="gap: 10px; margin-bottom: 14px">
+          <button class="btn" :disabled="checking" @click="checkDeps"><Radar /> {{ checking ? '检测中…' : '检测一次' }}</button>
+          <span v-if="checkRes" class="small">按今天计算，业务日期 {{ checkRes.bizdate }}：{{ OUTCOME[checkRes.outcome] || checkRes.outcome }}</span>
+        </div>
+      </template>
     </fieldset>
 
     <fieldset class="fieldset">
@@ -196,6 +331,11 @@ const envOptions = computed(() => [{ label: '跟随 Agent 默认', value: '' }, 
 .mode-note .muted { color: inherit; opacity: .7; }
 .recv { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
 .recv .input { flex: 1; }
+.dep { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
+.dep-row { display: flex; align-items: center; gap: 10px; }
+.dep-row.sub { margin-top: 8px; }
+.dep-res { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 12.5px; min-width: 0; }
+.dep-res .ellipsis { flex: 1; min-width: 0; }
 .modes { display: flex; gap: 6px; margin-bottom: 14px; }
 .modes button { height: 34px; padding: 0 14px; border: none; border-radius: 10px; background: transparent; cursor: pointer; font-weight: 600; color: var(--text-2); }
 .modes button.on { background: var(--primary-soft); color: var(--primary-text); }

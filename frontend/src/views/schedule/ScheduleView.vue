@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { RefreshCw, Plus, History, Zap, Pause, Play, Trash2, CalendarClock } from 'lucide-vue-next'
-import { scheduleApi, RUN_STATUS } from '@/api/schedule'
+import { scheduleApi, RUN_STATUS, DEP_STATE } from '@/api/schedule'
 import { useAuth } from '@/stores/auth'
 import SearchInput from '@/components/ui/SearchInput.vue'
 import Select from '@/components/ui/Select.vue'
@@ -34,7 +34,7 @@ function edit(t?: any) { editing.value = t || null; editOpen.value = true }
 
 async function trigger(t: any) {
   await scheduleApi.trigger(t.id)
-  toast.success('已触发执行')
+  toast.success(t.dependencies?.items?.length ? '已触发，等待上游依赖就绪后执行' : '已触发执行')
   setTimeout(load, 800)
 }
 async function toggle(t: any) {
@@ -62,6 +62,22 @@ async function loadRuns() {
   runs.value = (await scheduleApi.runs(runsOf.value.id, onlyUnfinished.value)).records
 }
 watch(onlyUnfinished, () => runsOf.value && loadRuns())
+
+// 等待上游的记录：查看依赖状态、放行、取消
+const depOf = ref<any>(null)
+async function releaseRun(r: any) {
+  if (!(await confirm({ title: '放行这次执行？', message: '不再检查上游依赖，立即执行任务。', okText: '放行' }))) return
+  await scheduleApi.releaseRun(runsOf.value.id, r.id)
+  toast.success('已放行')
+  loadRuns()
+  load()
+}
+async function cancelRun(r: any) {
+  if (!(await confirm({ title: '取消等待？', message: '这次执行会记为已跳过。', danger: true, okText: '取消等待' }))) return
+  await scheduleApi.cancelRun(runsOf.value.id, r.id)
+  loadRuns()
+  load()
+}
 </script>
 
 <template>
@@ -129,18 +145,46 @@ watch(onlyUnfinished, () => runsOf.value && loadRuns())
       <label class="row small" style="gap: 6px; margin-bottom: 12px; cursor: pointer"><input v-model="onlyUnfinished" type="checkbox" /> 仅未完成执行记录</label>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>计划时间</th><th>状态</th><th>Session</th><th>错误</th><th class="actions">操作</th></tr></thead>
+          <thead><tr><th>计划时间</th><th>业务日期</th><th>状态</th><th>Session</th><th>错误</th><th class="actions">操作</th></tr></thead>
           <tbody>
             <tr v-for="r in runs" :key="r.id">
               <td class="small">{{ fmtTime(r.plannedAt) }} <span v-if="r.manual" class="tag">手动</span><span v-if="r.attempt > 1" class="tag">第 {{ r.attempt }} 次</span></td>
-              <td><span class="tag tag-round" :class="RUN_STATUS[r.status]?.tone">{{ RUN_STATUS[r.status]?.label || r.status }}</span></td>
+              <td class="small mono">{{ r.bizdate || '—' }}</td>
+              <td>
+                <span class="tag tag-round" :class="RUN_STATUS[r.status]?.tone">{{ RUN_STATUS[r.status]?.label || r.status }}</span>
+                <div v-if="r.status === 'waiting' && r.nextCheckAt" class="tiny muted">下次检查 {{ fmtTime(r.nextCheckAt) }}</div>
+              </td>
               <td><button v-if="r.sessionId" class="link-btn mono" @click="router.push(`/sessions/${r.sessionId}`)">{{ shortId(r.sessionId) }}</button><span v-else>—</span></td>
-              <td class="small ellipsis" style="max-width: 280px">{{ r.error || '—' }}</td>
-              <td class="actions"><button v-if="r.error" class="link-btn small" style="color: var(--text)" @click="errDetail = r.error">详情</button></td>
+              <td class="small ellipsis" style="max-width: 240px">{{ r.error || '—' }}</td>
+              <td class="actions">
+                <button v-if="r.depState" class="link-btn small" style="color: var(--text)" @click="depOf = r">依赖</button>
+                <button v-if="r.error" class="link-btn small" style="color: var(--text)" @click="errDetail = r.error">详情</button>
+                <template v-if="canEdit && r.status === 'waiting'">
+                  <button class="link-btn small" @click="releaseRun(r)">放行</button>
+                  <button class="link-btn small" style="color: var(--red)" @click="cancelRun(r)">取消</button>
+                </template>
+              </td>
             </tr>
           </tbody>
         </table>
         <Empty v-if="!runs.length" title="暂无执行记录" compact />
+      </div>
+    </Modal>
+    <Modal :open="!!depOf" title="上游依赖状态" :subtitle="depOf?.depState?.checkedAt ? `最近检查：${fmtTime(depOf.depState.checkedAt)}` : ''" width="640px" @close="depOf = null">
+      <div v-if="depOf?.depState?.error" class="code-soft" style="margin-bottom: 10px">检查异常：{{ depOf.depState.error }}</div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>平台</th><th>任务</th><th>业务日期</th><th>状态</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr v-for="d in depOf?.depState?.results || []" :key="d.key">
+              <td class="small">{{ d.platform === 'heart' ? 'Heart' : d.platform === 'dataworks' ? 'DataWorks' : d.platform }}</td>
+              <td class="small mono">{{ d.taskKey }}</td>
+              <td class="small mono">{{ d.bizdate }}</td>
+              <td><span class="tag tag-round" :class="DEP_STATE[d.state]?.tone">{{ DEP_STATE[d.state]?.label || d.state }}</span><div v-if="d.rawStatus" class="tiny muted mono">{{ d.rawStatus }}</div></td>
+              <td class="small">{{ d.detail || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </Modal>
     <Modal :open="!!errDetail" title="错误详情" width="560px" @close="errDetail = ''">

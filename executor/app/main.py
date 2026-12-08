@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from . import codeblocks, config, convert, feishu, knowledge, llm
+from . import codeblocks, config, convert, dependency, feishu, knowledge, llm
 from .agent import Run
 from .http_tools import call_cloudlog, call_openapi
 from .mcp import MCPClient, discover
@@ -175,6 +175,12 @@ async def tools_invoke(body: dict):
     except Exception as e:
         ok, result = False, f"{type(e).__name__}: {e}"
     return {"ok": ok, "result": result, "duration_ms": int((time.time() - t0) * 1000)}
+
+
+@app.post("/dependency/check", dependencies=[Depends(auth)])
+async def dependency_check(body: dict):
+    """定时任务上游依赖检查：{checks:[{key, plugin, item, bizdate}]} → {results:[{key, state, detail, instanceId, rawStatus}]}"""
+    return {"results": await dependency.check_all(body.get("checks") or [])}
 
 
 # ------------------------------------------------------------------ 知识库 / 向量

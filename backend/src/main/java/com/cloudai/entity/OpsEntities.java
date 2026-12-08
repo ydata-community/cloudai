@@ -34,6 +34,9 @@ public final class OpsEntities {
         /** [{channelId, chatId, label, notifyResult, notifyFailure}] */
         @TableField(typeHandler = JsonNodeTypeHandler.class)
         private JsonNode receivers;
+        /** 上游依赖（Heart / DataWorks 等外部平台任务），结构见 DependencyService；null = 无依赖 */
+        @TableField(typeHandler = JsonNodeTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
+        private JsonNode dependencies;
         /** hourly/daily/workday/weekly/monthly/cron */
         private String cronMode;
         /** 5 段 cron */
@@ -52,14 +55,21 @@ public final class OpsEntities {
     }
 
     @Data
-    @TableName("schedule_run")
+    @TableName(value = "schedule_run", autoResultMap = true)
     public static class ScheduleRun {
         @TableId(type = IdType.AUTO)
         private Long id;
         private Long taskId;
         private LocalDateTime plannedAt;
-        /** running/success/failed/skipped */
+        /** 本次执行的业务日期 yyyy-MM-dd（默认计划日期 T-1） */
+        private String bizdate;
+        /** waiting/running/success/failed/skipped（waiting = 等待上游依赖） */
         private String status;
+        /** 最近一次依赖检查结果 {checkedAt, results:[...], error?} */
+        @TableField(typeHandler = JsonNodeTypeHandler.class)
+        private JsonNode depState;
+        private LocalDateTime nextCheckAt;
+        private LocalDateTime deadlineAt;
         private String sessionId;
         private Integer attempt;
         @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
