@@ -6,9 +6,33 @@ export const scheduleApi = {
   update: (id: number, data: any) => http.put(`/schedules/${id}`, data),
   remove: (id: number) => http.del(`/schedules/${id}`),
   enable: (id: number, enabled: boolean) => http.put(`/schedules/${id}/enabled`, { enabled }),
-  trigger: (id: number) => http.post(`/schedules/${id}/trigger`),
+  trigger: (id: number, skipDependencies = false) => http.post(`/schedules/${id}/trigger?skipDependencies=${skipDependencies}`),
   runs: (id: number, onlyUnfinished: boolean, page = 1) => http.get<Page<any>>(`/schedules/${id}/runs`, { onlyUnfinished, page, size: 20 }),
   preview: (cron: string, timezone = 'Asia/Shanghai') => http.post<string[]>('/schedules/preview', { cron, timezone }, { silent: true }),
+  /** 放行 / 取消一条等待上游的执行记录 */
+  releaseRun: (id: number, runId: number) => http.post(`/schedules/${id}/runs/${runId}/release`),
+  cancelRun: (id: number, runId: number) => http.post(`/schedules/${id}/runs/${runId}/cancel`),
+  /** 立即检查上游依赖（编辑弹窗「检测一次」） */
+  checkDependencies: (dependencies: any, timezone = 'Asia/Shanghai') =>
+    http.post<{ bizdate: string; outcome: string; results: any[] }>('/schedules/dependency/check', { dependencies, timezone }),
+  /** 可作为依赖源的 MCP 工具源（本空间、已启用） */
+  mcpSources: () => http.get<any[]>('/tool-plugins/options', { type: 'mcp' }),
+}
+
+export const DEP_PLATFORMS = [
+  { label: 'Heart', value: 'heart' },
+  { label: 'DataWorks', value: 'dataworks' },
+]
+
+export const DEP_STATE: Record<string, { label: string; tone: string }> = {
+  ready: { label: '已就绪', tone: 'tag-green' },
+  waiting: { label: '等待中', tone: 'tag-blue' },
+  failed: { label: '失败', tone: 'tag-red' },
+  error: { label: '检查异常', tone: 'tag-orange' },
+}
+
+export function defaultDependencies() {
+  return { mode: 'all', bizdateOffset: -1, pollSeconds: 120, timeoutMinutes: 360, onTimeout: 'fail', onUpstreamFailed: 'fail', items: [] as any[] }
 }
 
 export const channelApi = {
@@ -25,6 +49,7 @@ export const RUN_STATUS: Record<string, { label: string; tone: string }> = {
   failed: { label: '失败', tone: 'tag-red' },
   skipped: { label: '已跳过', tone: 'tag-orange' },
   running: { label: '执行中', tone: 'tag-blue' },
+  waiting: { label: '等待上游', tone: 'tag-purple' },
 }
 
 export const FEISHU_SETTINGS = [

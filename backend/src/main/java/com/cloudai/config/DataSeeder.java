@@ -76,6 +76,14 @@ public class DataSeeder implements ApplicationRunner {
         if (filled > 0) log.info("file_info.agent_id backfilled: {}", filled);
         addColumn("schedule_task", "merge_session_id", "VARCHAR(36) NULL COMMENT 'Agent 选择「所有沟通放入同一个对话」时复用的会话' AFTER last_run_at");
         addColumn("sys_user", "ui_prefs", "TEXT NULL COMMENT '外观设置（主题、配色、导航，JSON）' AFTER avatar");
+        // 定时任务上游依赖（Heart / DataWorks 等外部平台任务，经 MCP 源检查）
+        addColumn("schedule_task", "dependencies", "JSON NULL COMMENT '上游依赖配置 {mode, items:[{platform, pluginId, taskKey, bizdateOffset}], ...}' AFTER receivers");
+        addColumn("schedule_run", "bizdate", "VARCHAR(10) NULL COMMENT '业务日期 yyyy-MM-dd' AFTER planned_at");
+        addColumn("schedule_run", "dep_state", "JSON NULL COMMENT '最近一次依赖检查结果' AFTER status");
+        addColumn("schedule_run", "deadline_at", "DATETIME(3) NULL COMMENT '等待上游的截止时间' AFTER dep_state");
+        if (addColumn("schedule_run", "next_check_at", "DATETIME(3) NULL COMMENT '下次检查上游的时间' AFTER dep_state")) {
+            jdbc.execute("ALTER TABLE schedule_run ADD KEY idx_dep_check (status, next_check_at)");
+        }
     }
 
     private boolean addColumn(String table, String column, String definition) {

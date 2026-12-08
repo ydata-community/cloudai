@@ -296,6 +296,7 @@ CREATE TABLE IF NOT EXISTS schedule_task (
   enabled       TINYINT(1)   NOT NULL DEFAULT 1,
   retry_times   INT          NOT NULL DEFAULT 0,
   receivers     JSON         NULL COMMENT '[{channelId, chatId, notifyResult, notifyFailure}]',
+  dependencies  JSON         NULL COMMENT '上游依赖配置 {mode, items:[{platform, pluginId, taskKey, bizdateOffset}], ...}',
   cron_mode     VARCHAR(16)  NOT NULL DEFAULT 'cron' COMMENT 'hourly/daily/workday/weekly/monthly/cron',
   cron          VARCHAR(64)  NOT NULL COMMENT '5 段 cron',
   timezone      VARCHAR(64)  NOT NULL DEFAULT 'Asia/Shanghai',
@@ -313,14 +314,19 @@ CREATE TABLE IF NOT EXISTS schedule_run (
   id         BIGINT PRIMARY KEY AUTO_INCREMENT,
   task_id    BIGINT       NOT NULL,
   planned_at DATETIME(3)  NOT NULL,
-  status     VARCHAR(16)  NOT NULL COMMENT 'running/success/failed/skipped',
+  bizdate    VARCHAR(10)  NULL COMMENT '业务日期 yyyy-MM-dd',
+  status     VARCHAR(16)  NOT NULL COMMENT 'waiting/running/success/failed/skipped',
+  dep_state  JSON         NULL COMMENT '最近一次依赖检查结果',
+  next_check_at DATETIME(3) NULL COMMENT '下次检查上游的时间',
+  deadline_at DATETIME(3)  NULL COMMENT '等待上游的截止时间',
   session_id VARCHAR(36)  NULL,
   attempt    INT          NOT NULL DEFAULT 1,
   error      TEXT         NULL,
   manual     TINYINT(1)   NOT NULL DEFAULT 0,
   created_at DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   finished_at DATETIME(3) NULL,
-  KEY idx_task (task_id, planned_at)
+  KEY idx_task (task_id, planned_at),
+  KEY idx_dep_check (status, next_check_at)
 ) COMMENT '定时任务执行记录';
 
 CREATE TABLE IF NOT EXISTS message_channel (
