@@ -156,6 +156,26 @@ public class AgentController {
         return R.ok(av);
     }
 
+    /**
+     * 回滚：把历史版本的配置另存为新版本，不删除任何历史，回滚本身也可以再回滚。
+     * 快照只含配置（提示词、模型、工具等），名称、描述、头像保持当前值。
+     * 走与手动保存相同的 save 流程：清洗已删除的 Hook、校验代码块，版本号 +1 并写快照。
+     */
+    @PostMapping("/{id}/versions/{v}/rollback")
+    @RequirePerm(Perm.AGENT_EDIT)
+    public R<Map<String, Object>> rollback(@PathVariable String id, @PathVariable int v) {
+        Agent a = load(id);
+        BizException.check(v != a.getVersion(), "v" + v + " 已经是当前版本");
+        AgentVersion av = versionMapper.selectOne(new LambdaQueryWrapper<AgentVersion>().eq(AgentVersion::getAgentId, id).eq(AgentVersion::getVersion, v));
+        if (av == null) throw BizException.notFound("版本");
+        BizException.check(av.getConfig() != null && av.getConfig().isObject(), "v" + v + " 没有可恢复的配置");
+        JsonNode cfg = av.getConfig().deepCopy();
+        validateSubAgents(a, cfg);
+        a.setConfig(cfg);
+        agentService.save(a, UserContext.userId(), "回滚到 v" + v);
+        return R.ok(Map.of("id", a.getId(), "version", a.getVersion()));
+    }
+
     // ------------------------------------------------------------------ 创建 / 保存
 
     @Data

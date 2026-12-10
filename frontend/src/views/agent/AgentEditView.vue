@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft, MessageSquare, Pencil, RefreshCw, Share2, Save, Code2, Eye, Sparkles, Settings2, SlidersHorizontal, Link2,
   Wrench, Plug, Terminal, Database, Brain, ShieldCheck, KeyRound, Tags, Trash2, Plus, Box, Code, Bot, Check, Loader2, Image,
-  X, FileCode2, CalendarClock, MessagesSquare, Split, AlertTriangle, Radio,
+  X, FileCode2, CalendarClock, MessagesSquare, Split, AlertTriangle, Radio, History,
 } from 'lucide-vue-next'
 import { agentApi, refApi, BUILTIN_TOOLS, type AgentRow } from '@/api/agent'
 import { useAuth } from '@/stores/auth'
@@ -22,6 +22,7 @@ import CliPluginModal from '@/components/agent/CliPluginModal.vue'
 import SecretEnvModal from '@/components/agent/SecretEnvModal.vue'
 import ShareAgentModal from '@/components/agent/ShareAgentModal.vue'
 import CodeBlockModal from '@/components/agent/CodeBlockModal.vue'
+import AgentVersionsModal from '@/components/agent/AgentVersionsModal.vue'
 import DebugChat from '@/components/chat/DebugChat.vue'
 import { PRESET_AVATARS } from '@/components/ui/avatars'
 import { confirm, toast } from '@/components/ui/toast'
@@ -65,6 +66,7 @@ const shareOpen = ref(false)
 const avatarOpen = ref(false)
 const codeOpen = ref(false)
 const codeEditing = ref<any>(null)
+const versionsOpen = ref(false)
 
 const cfg = computed(() => form.value?.config || {})
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== savedJson.value)
@@ -108,6 +110,11 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+/** 版本历史里回滚后：重新加载，编辑页显示恢复后的配置 */
+async function onRolledBack() {
+  versionsOpen.value = false
+  await load()
 }
 async function reload() {
   if (dirty.value && !(await confirm({ title: '放弃未保存的修改？', message: '重新加载会丢失当前修改。', danger: true, okText: '放弃并刷新' }))) return
@@ -226,7 +233,7 @@ function codeLines(b: any) { return (b.code || '').split('\n').length }
           <input v-if="editingName" v-model="form.name" class="input input-sm name-input" maxlength="60" autofocus @blur="editingName = false" @keydown.enter="editingName = false" />
           <span v-else class="e-name">{{ form.name }}</span>
           <span class="tag" :class="agent?.status === 'archived' ? '' : 'tag-green'">{{ agent?.status === 'archived' ? '已归档' : '可用' }}</span>
-          <span class="tag tag-mono">v{{ agent?.version }}</span>
+          <button class="tag tag-mono ver-btn" title="版本历史：查看、对比、回滚" @click="versionsOpen = true"><History /> v{{ agent?.version }}</button>
           <button class="btn btn-ghost btn-sm" @click="router.push(`/sessions?agentId=${id}`)"><MessageSquare /> 会话</button>
           <button v-if="canEdit" class="icon-btn sm" title="编辑名称" @click="editingName = true"><Pencil /></button>
         </div>
@@ -240,6 +247,17 @@ function codeLines(b: any) { return (b.code || '').split('\n').length }
       <button class="btn" @click="router.push(`/sessions?agentId=${id}`)"><MessageSquare /> 打开会话</button>
       <button class="btn btn-primary" :disabled="saving || !canEdit" @click="save"><Loader2 v-if="saving" class="spin" /><Save v-else /> 保存</button>
     </header>
+
+    <AgentVersionsModal
+      :open="versionsOpen"
+      :agent-id="id"
+      :versions="agent?.versions || []"
+      :current="agent?.version || 0"
+      :can-edit="canEdit"
+      :dirty="dirty"
+      @close="versionsOpen = false"
+      @rolled-back="onRolledBack"
+    />
 
     <div class="e-cols">
       <!-- 左：人设 -->
@@ -624,6 +642,9 @@ function codeLines(b: any) { return (b.code || '').split('\n').length }
 </template>
 
 <style scoped>
+.ver-btn { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-family: var(--mono); }
+.ver-btn svg { width: 12px; height: 12px; }
+.ver-btn:hover { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); }
 .edit { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
 .loading { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
 .e-head { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }

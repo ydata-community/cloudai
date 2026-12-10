@@ -27,6 +27,10 @@ export const agentApi = {
   create: (data: any) => http.post<{ id: string }>('/agents', data),
   aiDraft: (requirement: string) => http.post<{ name: string; identifier: string; description: string; prompt: string }>('/agents/ai-draft', { requirement }),
   save: (id: string, data: any) => http.put<{ id: string; version: number }>(`/agents/${id}`, data),
+  /** 读取某个历史版本的配置快照 */
+  version: (id: string, v: number) => http.get<{ version: number; config: any; note?: string; createdAt: string }>(`/agents/${id}/versions/${v}`),
+  /** 回滚：把历史版本的配置另存为新版本 */
+  rollback: (id: string, v: number) => http.post<{ id: string; version: number }>(`/agents/${id}/versions/${v}/rollback`),
   copy: (id: string) => http.post<{ id: string }>(`/agents/${id}/copy`),
   exportUrl: (id: string) => authedUrl(`/agents/${id}/export`),
   import: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<{ id: string; name: string }>('/agents/import', fd) },
