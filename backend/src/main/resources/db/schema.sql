@@ -520,6 +520,7 @@ CREATE TABLE IF NOT EXISTS eval_task (
   name            VARCHAR(128) NOT NULL,
   description     VARCHAR(1024) NULL,
   agent_ids       JSON         NOT NULL COMMENT '被评测的 Agent id 列表',
+  source_type     VARCHAR(16)  NOT NULL DEFAULT 'sessions' COMMENT '评测数据来源：sessions=Agent 执行记录；dataset=评测用例（上传文档解析，逐条调用 Agent 执行后评测）',
   judge_model_ref VARCHAR(256) NOT NULL COMMENT '评测模型 providerKey/modelId',
   replay_model_ref VARCHAR(256) NULL COMMENT '重放执行模型；为空时直接评测原会话日志，非空时用该模型重新执行原会话的用户输入后再评测',
   filters         JSON         NULL COMMENT '{timeMode:all/range/recent, from, to, recentHours, sessionIds:[], keyword, sources:[], statuses:[]}',
@@ -572,6 +573,8 @@ CREATE TABLE IF NOT EXISTS eval_result (
   session_model_ref VARCHAR(256) NULL COMMENT 'Agent 执行所用模型',
   judge_model_ref   VARCHAR(256) NOT NULL,
   session_last_event_at DATETIME(3) NULL COMMENT '评测时会话最后事件时间，用于判断会话之后是否有新消息',
+  case_id           BIGINT       NULL COMMENT '用例评测：评测用例 id',
+  case_data         JSON         NULL COMMENT '用例评测：执行时的用例快照 {seq,input,expected,criteria,source}',
   status            VARCHAR(16)  NOT NULL DEFAULT 'pending' COMMENT 'pending/running/success/failed',
   score             DECIMAL(5,1) NULL COMMENT '综合得分 0-100',
   passed            TINYINT(1)   NULL,
@@ -591,12 +594,27 @@ CREATE TABLE IF NOT EXISTS eval_result (
   KEY idx_space_session (space_id, session_id)
 ) COMMENT 'Agent 评测结果（粒度：单个会话）';
 
+CREATE TABLE IF NOT EXISTS eval_case (
+  id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+  space_id    VARCHAR(36)  NOT NULL,
+  task_id     BIGINT       NOT NULL,
+  seq         INT          NOT NULL DEFAULT 0 COMMENT '顺序',
+  input       TEXT         NOT NULL COMMENT '发给 Agent 的问题 / 指令',
+  expected    TEXT         NULL COMMENT '参考答案 / 期望结果',
+  criteria    TEXT         NULL COMMENT '这条用例的评分要点',
+  source      VARCHAR(256) NULL COMMENT '来源：文件名（工作表 / 行号）或手工添加',
+  created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_task (task_id, seq)
+) COMMENT '评测用例（用户上传 Excel / PDF / Word 等文档解析得到，或手工填写）';
+
 CREATE TABLE IF NOT EXISTS eval_annotation (
   id              BIGINT PRIMARY KEY AUTO_INCREMENT,
   space_id        VARCHAR(36)  NOT NULL,
-  mode            VARCHAR(16)  NOT NULL COMMENT 'eval=基于模型评测结果打标 / session=直接基于会话打标',
+  mode            VARCHAR(16)  NOT NULL COMMENT 'eval=基于模型评测结果打标 / session=直接基于会话打标 / dataset=基于上传文档打标',
   eval_result_id  BIGINT       NULL,
-  session_id      VARCHAR(36)  NOT NULL,
+  item_id         BIGINT       NULL COMMENT '上传文档打标：打标数据 id',
+  session_id      VARCHAR(36)  NULL COMMENT '上传文档打标时为空',
   agent_id        VARCHAR(36)  NULL,
   score           INT          NULL COMMENT '人工评分 0-100',
   label           VARCHAR(16)  NULL COMMENT 'good/acceptable/bad',
@@ -608,8 +626,36 @@ CREATE TABLE IF NOT EXISTS eval_annotation (
   created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_space_session (space_id, session_id),
-  KEY idx_result (eval_result_id)
+  KEY idx_result (eval_result_id),
+  KEY idx_item (item_id)
 ) COMMENT '人工审核表（会话打标、打分、意见）';
+
+CREATE TABLE IF NOT EXISTS annotation_dataset (
+  id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+  space_id    VARCHAR(36)  NOT NULL,
+  name        VARCHAR(128) NOT NULL,
+  file_name   VARCHAR(256) NULL COMMENT '上传的文件名',
+  field_defs  JSON         NULL COMMENT '列定义 [{role: input/reply/expected/extra, name}]',
+  item_count  INT          NOT NULL DEFAULT 0,
+  creator_id  BIGINT       NOT NULL,
+  created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_space (space_id)
+) COMMENT '人工打标数据集（用户上传 Excel / PDF / Word 等文档解析得到）';
+
+CREATE TABLE IF NOT EXISTS annotation_item (
+  id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+  space_id    VARCHAR(36)  NOT NULL,
+  dataset_id  BIGINT       NOT NULL,
+  seq         INT          NOT NULL DEFAULT 0,
+  input       TEXT         NULL COMMENT '问题 / 用户输入',
+  reply       MEDIUMTEXT   NULL COMMENT '待打标的回复 / 内容',
+  expected    TEXT         NULL COMMENT '参考答案',
+  extra       JSON         NULL COMMENT '其他列的值（顺序对应数据集 field_defs 里的 extra 列）',
+  source      VARCHAR(256) NULL COMMENT '来源：文件名 · 工作表 第 N 行',
+  created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_dataset (dataset_id, seq)
+) COMMENT '人工打标数据（上传文档里的一行或一组问答）';
 
 -- ============================================================ RSI 自迭代
 CREATE TABLE IF NOT EXISTS rsi_task (

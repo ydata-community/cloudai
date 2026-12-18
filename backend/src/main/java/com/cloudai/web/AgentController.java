@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -47,6 +48,7 @@ public class AgentController {
     private final AgentGrantMapper grantMapper;
     private final SpaceMemberMapper memberMapper;
     private final AgentService agentService;
+    private final AgentPackageService packageService;
     private final SpaceService spaceService;
     private final ModelService modelService;
     private final ExecutorClient executor;
@@ -290,61 +292,45 @@ public class AgentController {
 
     // ------------------------------------------------------------------ 导入导出 Package
 
+    /** 导出单个 Agent 为 .zip（自动带上它调用的 SubAgent 和引用的技能文件） */
     @GetMapping("/{id}/export")
     @RequirePerm(Perm.AGENT_VIEW)
-    public ResponseEntity<byte[]> export(@PathVariable String id) {
+    public ResponseEntity<byte[]> export(@PathVariable String id) throws IOException {
         Agent a = load(id);
-        ObjectNode pkg = Json.obj();
-        pkg.put("format", "cloudai.agent/v1");
-        pkg.put("name", a.getName());
-        pkg.put("identifier", a.getIdentifier());
-        pkg.put("description", a.getDescription());
-        pkg.put("avatar", a.getAvatar());
-        pkg.put("groupName", a.getGroupName());
-        pkg.put("version", a.getVersion());
-        pkg.set("config", a.getConfig());
-        byte[] bytes;
-        try {
-            bytes = Json.M.writerWithDefaultPrettyPrinter().writeValueAsBytes(pkg);
-        } catch (Exception e) {
-            throw new BizException("导出失败");
-        }
-        String fn = URLEncoder.encode(a.getIdentifier() + ".cloudai.json", StandardCharsets.UTF_8);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fn)
-                .contentType(MediaType.APPLICATION_JSON).body(bytes);
+        return zip(packageService.export(a.getSpaceId(), List.of(a.getId())));
     }
 
+    /** 一次导出多个 Agent，打进同一个 .zip */
+    @GetMapping("/export")
+    @RequirePerm(Perm.AGENT_VIEW)
+    public ResponseEntity<byte[]> exportMany(@RequestParam List<String> ids) throws IOException {
+        return zip(packageService.export(UserContext.spaceId(), ids));
+    }
+
+    private static ResponseEntity<byte[]> zip(AgentPackageService.Exported e) {
+        String fn = URLEncoder.encode(e.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fn)
+                .contentType(MediaType.parseMediaType("application/zip")).body(e.bytes());
+    }
+
+    /** 导入 .zip（新版）或 .json（旧版）；返回导入的 Agent、新建的技能和需要手工处理的提示 */
     @PostMapping("/import")
     @RequirePerm(Perm.AGENT_EDIT)
-    @Transactional
     public R<Map<String, Object>> importPkg(@RequestParam("file") MultipartFile file) throws Exception {
-        JsonNode pkg = Json.M.readTree(file.getBytes());
-        BizException.check(pkg != null && pkg.has("config") && pkg.has("identifier"), "不是有效的 CloudAI Agent Package");
-        String sid = UserContext.spaceId();
-        ObjectNode cfg = (ObjectNode) pkg.get("config").deepCopy();
-        // 跨空间导入：SubAgent 引用可能不属于当前空间，清理掉以保证空间隔离
-        var subs = Json.arr();
-        for (JsonNode s : cfg.path("subAgents")) {
-            Agent sub = agentMapper.selectById(s.path("agentId").asText());
-            if (sub != null && sid.equals(sub.getSpaceId())) subs.add(s);
-        }
-        cfg.set("subAgents", subs);
-        Agent a = agentService.create(sid, UserContext.userId(), pkg.path("name").asText("导入的 Agent"),
-                uniqueIdentifier(sid, pkg.path("identifier").asText("agent")), pkg.path("description").asText(null),
-                pkg.path("avatar").asText(null), pkg.path("groupName").asText(null), cfg);
-        return R.ok(Map.of("id", a.getId(), "name", a.getName()));
+        var res = packageService.importPackage(UserContext.spaceId(), UserContext.userId(), file.getBytes());
+        Map<String, Object> m = new LinkedHashMap<>();
+        Map<String, Object> first = res.agents().get(0);
+        m.put("id", first.get("id"));
+        m.put("name", first.get("name"));
+        m.put("agents", res.agents());
+        m.put("created", res.created());
+        m.put("warnings", res.warnings());
+        return R.ok(m);
     }
 
     private String uniqueIdentifier(String sid, String base) {
-        String b = base.replaceAll("[^a-zA-Z0-9_\\-]", "-");
-        if (b.isEmpty() || !Character.isLetter(b.charAt(0))) b = "a-" + b;
-        b = b.length() > 50 ? b.substring(0, 50) : b;
-        String cand = b;
-        for (int i = 2; agentMapper.selectCount(new LambdaQueryWrapper<Agent>().eq(Agent::getSpaceId, sid).eq(Agent::getIdentifier, cand)) > 0; i++) {
-            cand = b + "-" + i;
-        }
-        return cand;
+        return packageService.uniqueIdentifier(sid, base);
     }
 
     // ------------------------------------------------------------------ 负责人 / 收藏 / 归档 / 删除

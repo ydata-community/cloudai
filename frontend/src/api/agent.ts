@@ -19,6 +19,16 @@ export interface AgentRow {
   versions?: { version: number; note?: string; createdAt: string; createdBy?: any }[]
 }
 
+export interface ImportResult {
+  id: string
+  name: string
+  agents: { id: string; name: string; identifier: string; main: boolean }[]
+  /** 导入时新建的技能等 */
+  created: string[]
+  /** 需要手工处理的引用（凭据、插件、记忆库、模型等） */
+  warnings: string[]
+}
+
 export const agentApi = {
   list: (q: Record<string, any>) => http.get<{ page: Page<AgentRow>; counts: Record<string, number> }>('/agents', q),
   groups: () => http.get<string[]>('/agents/groups'),
@@ -32,8 +42,12 @@ export const agentApi = {
   /** 回滚：把历史版本的配置另存为新版本 */
   rollback: (id: string, v: number) => http.post<{ id: string; version: number }>(`/agents/${id}/versions/${v}/rollback`),
   copy: (id: string) => http.post<{ id: string }>(`/agents/${id}/copy`),
+  /** 导出 .zip：单个 Agent（自动带上它调用的 SubAgent 和引用的技能文件） */
   exportUrl: (id: string) => authedUrl(`/agents/${id}/export`),
-  import: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<{ id: string; name: string }>('/agents/import', fd) },
+  /** 多个 Agent 打进同一个 .zip */
+  exportManyUrl: (ids: string[]) => authedUrl('/agents/export', { ids }),
+  /** 导入 .zip（新版）或 .json（旧版） */
+  import: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<ImportResult>('/agents/import', fd) },
   owner: (id: string, userId: number) => http.put(`/agents/${id}/owner`, { userId }),
   favorite: (id: string) => http.post<{ favorite: boolean }>(`/agents/${id}/favorite`),
   archive: (id: string, archived: boolean) => http.put(`/agents/${id}/archive`, { archived }),

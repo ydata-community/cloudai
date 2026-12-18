@@ -9,24 +9,28 @@ import com.cloudai.common.BizException;
 import com.cloudai.common.Json;
 import com.cloudai.common.PageResult;
 import com.cloudai.common.R;
+import com.cloudai.common.SheetExport;
 import com.cloudai.entity.Agent;
 import com.cloudai.entity.ChatSession;
+import com.cloudai.entity.EvalEntities.AnnotationDataset;
+import com.cloudai.entity.EvalEntities.AnnotationItem;
 import com.cloudai.entity.EvalEntities.EvalAnnotation;
 import com.cloudai.entity.EvalEntities.EvalResult;
 import com.cloudai.entity.EvalEntities.EvalTask;
 import com.cloudai.mapper.Mappers.AgentMapper;
+import com.cloudai.mapper.Mappers.AnnotationDatasetMapper;
+import com.cloudai.mapper.Mappers.AnnotationItemMapper;
 import com.cloudai.mapper.Mappers.ChatSessionMapper;
 import com.cloudai.mapper.Mappers.EvalAnnotationMapper;
 import com.cloudai.mapper.Mappers.EvalResultMapper;
 import com.cloudai.mapper.Mappers.EvalTaskMapper;
 import com.cloudai.service.EvalService;
+import com.cloudai.service.RunService;
 import com.cloudai.service.SpaceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,8 +42,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -49,9 +51,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 人工打标：两种模式
+ * 人工打标：三种模式
  * - eval：基于模型评测结果进行人工复核打标（可筛选低分/不及格等）
  * - session：直接基于会话内容打标
+ * - dataset：基于用户上传的文档（Excel / PDF / Word 等解析成的打标数据，见 AnnotationDatasetController）
  * 打标结果形成人工审核表 eval_annotation，每个标注人对同一目标一条记录。
  */
 @RestController
@@ -59,8 +62,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AnnotationController {
     public static final Map<String, String> LABELS = Map.of("good", "优秀", "acceptable", "合格", "bad", "不合格");
+    public static final String MODE_DATASET = "dataset";
 
     private final EvalAnnotationMapper annotationMapper;
+    private final AnnotationItemMapper itemMapper;
+    private final AnnotationDatasetMapper datasetMapper;
     private final EvalResultMapper resultMapper;
     private final EvalTaskMapper taskMapper;
     private final ChatSessionMapper sessionMapper;
@@ -82,11 +88,41 @@ public class AnnotationController {
                                                     @RequestParam(required = false) String q,
                                                     @RequestParam(required = false) String from,
                                                     @RequestParam(required = false) String to,
+                                                    @RequestParam(required = false) Long datasetId,
                                                     @RequestParam(defaultValue = "1") long page,
                                                     @RequestParam(defaultValue = "20") long size) {
         String sid = UserContext.spaceId();
         Map<String, String> agentNames = new HashMap<>();
         Page<?> pg = new Page<>(page, Math.min(size, 100));
+        if (MODE_DATASET.equals(mode)) {
+            var w = new LambdaQueryWrapper<AnnotationItem>().eq(AnnotationItem::getSpaceId, sid);
+            if (datasetId != null) w.eq(AnnotationItem::getDatasetId, datasetId);
+            if ("yes".equals(annotated)) w.apply("EXISTS (SELECT 1 FROM eval_annotation a WHERE a.item_id = annotation_item.id)");
+            if ("no".equals(annotated)) w.apply("NOT EXISTS (SELECT 1 FROM eval_annotation a WHERE a.item_id = annotation_item.id)");
+            if (q != null && !q.isBlank()) {
+                String kw = q.trim();
+                w.and(x -> x.like(AnnotationItem::getInput, kw).or().like(AnnotationItem::getReply, kw)
+                        .or().like(AnnotationItem::getExpected, kw).or().like(AnnotationItem::getSource, kw));
+            }
+            w.orderByDesc(AnnotationItem::getDatasetId).orderByAsc(AnnotationItem::getSeq);
+            Map<Long, String> dsNames = new HashMap<>();
+            Page<AnnotationItem> p = itemMapper.selectPage(new Page<>(pg.getCurrent(), pg.getSize()), w);
+            return R.ok(PageResult.of(p, it -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("mode", MODE_DATASET);
+                m.put("itemId", it.getId());
+                m.put("datasetId", it.getDatasetId());
+                m.put("datasetName", datasetName(dsNames, it.getDatasetId()));
+                m.put("seq", it.getSeq());
+                m.put("input", RunService.truncate(it.getInput(), 300));
+                m.put("reply", RunService.truncate(it.getReply(), 300));
+                m.put("expected", RunService.truncate(it.getExpected(), 200));
+                m.put("source", it.getSource());
+                putAnnotations(m, annotationMapper.selectList(new LambdaQueryWrapper<EvalAnnotation>()
+                        .eq(EvalAnnotation::getItemId, it.getId()).orderByDesc(EvalAnnotation::getUpdatedAt)));
+                return m;
+            }));
+        }
         if ("eval".equals(mode)) {
             var w = new LambdaQueryWrapper<EvalResult>().eq(EvalResult::getSpaceId, sid).eq(EvalResult::getStatus, "success");
             if (taskId != null) w.eq(EvalResult::getTaskId, taskId);
@@ -189,8 +225,8 @@ public class AnnotationController {
     @GetMapping("/target")
     @RequirePerm(Perm.EVAL_VIEW)
     public R<Map<String, Object>> target(@RequestParam String mode, @RequestParam(required = false) Long evalResultId,
-                                         @RequestParam(required = false) String sessionId) {
-        var w = targetQuery(mode, evalResultId, sessionId);
+                                         @RequestParam(required = false) String sessionId, @RequestParam(required = false) Long itemId) {
+        var w = targetQuery(mode, evalResultId, sessionId, itemId);
         List<Map<String, Object>> all = new ArrayList<>();
         Map<String, Object> mine = null;
         for (EvalAnnotation a : annotationMapper.selectList(w.orderByDesc(EvalAnnotation::getUpdatedAt))) {
@@ -204,11 +240,14 @@ public class AnnotationController {
         return R.ok(out);
     }
 
-    private LambdaQueryWrapper<EvalAnnotation> targetQuery(String mode, Long evalResultId, String sessionId) {
+    private LambdaQueryWrapper<EvalAnnotation> targetQuery(String mode, Long evalResultId, String sessionId, Long itemId) {
         var w = new LambdaQueryWrapper<EvalAnnotation>().eq(EvalAnnotation::getSpaceId, UserContext.spaceId()).eq(EvalAnnotation::getMode, mode);
         if ("eval".equals(mode)) {
             BizException.check(evalResultId != null, "缺少评测结果 id");
             w.eq(EvalAnnotation::getEvalResultId, evalResultId);
+        } else if (MODE_DATASET.equals(mode)) {
+            BizException.check(itemId != null, "缺少打标数据 id");
+            w.eq(EvalAnnotation::getItemId, itemId);
         } else {
             BizException.check(sessionId != null && !sessionId.isBlank(), "缺少会话 id");
             w.eq(EvalAnnotation::getSessionId, sessionId);
@@ -221,6 +260,7 @@ public class AnnotationController {
         private String mode;
         private Long evalResultId;
         private String sessionId;
+        private Long itemId;
         private Integer score;
         private String label;
         private List<String> tags;
@@ -234,10 +274,15 @@ public class AnnotationController {
     @RequirePerm(Perm.EVAL_ANNOTATE)
     public R<Map<String, Object>> save(@RequestBody SaveReq req) {
         String sid = UserContext.spaceId();
-        BizException.check("eval".equals(req.mode) || "session".equals(req.mode), "打标模式无效");
+        BizException.check("eval".equals(req.mode) || "session".equals(req.mode) || MODE_DATASET.equals(req.mode), "打标模式无效");
         String sessionId = req.sessionId;
         String agentId;
-        if ("eval".equals(req.mode)) {
+        if (MODE_DATASET.equals(req.mode)) {
+            AnnotationItem it = req.itemId == null ? null : itemMapper.selectById(req.itemId);
+            if (it == null || !sid.equals(it.getSpaceId())) throw BizException.notFound("打标数据");
+            sessionId = null;
+            agentId = null;
+        } else if ("eval".equals(req.mode)) {
             EvalResult r = req.evalResultId == null ? null : resultMapper.selectById(req.evalResultId);
             if (r == null || !sid.equals(r.getSpaceId())) throw BizException.notFound("评测结果");
             BizException.check("success".equals(r.getStatus()), "只能对评测成功的结果打标");
@@ -253,7 +298,7 @@ public class AnnotationController {
         BizException.check(req.label == null || LABELS.containsKey(req.label), "结论无效");
         BizException.check(req.tags == null || req.tags.size() <= 20, "标签最多 20 个");
 
-        EvalAnnotation a = annotationMapper.selectOne(targetQuery(req.mode, req.evalResultId, sessionId)
+        EvalAnnotation a = annotationMapper.selectOne(targetQuery(req.mode, req.evalResultId, sessionId, req.itemId)
                 .eq(EvalAnnotation::getAnnotatorId, UserContext.userId()).last("limit 1"));
         boolean create = a == null;
         if (create) {
@@ -261,6 +306,7 @@ public class AnnotationController {
             a.setSpaceId(sid);
             a.setMode(req.mode);
             a.setEvalResultId("eval".equals(req.mode) ? req.evalResultId : null);
+            a.setItemId(MODE_DATASET.equals(req.mode) ? req.itemId : null);
             a.setSessionId(sessionId);
             a.setAgentId(agentId);
             a.setAnnotatorId(UserContext.userId());
@@ -291,13 +337,18 @@ public class AnnotationController {
 
     // ------------------------------------------------------------------ 人工审核表
 
-    private LambdaQueryWrapper<EvalAnnotation> listQuery(String mode, String agentId, String label, Long taskId, String q) {
+    private LambdaQueryWrapper<EvalAnnotation> listQuery(String mode, String agentId, String label, Long taskId, Long datasetId, String q) {
         var w = new LambdaQueryWrapper<EvalAnnotation>().eq(EvalAnnotation::getSpaceId, UserContext.spaceId());
         if (mode != null && !mode.isBlank()) w.eq(EvalAnnotation::getMode, mode);
         if (agentId != null && !agentId.isBlank()) w.eq(EvalAnnotation::getAgentId, agentId);
         if (label != null && !label.isBlank()) w.eq(EvalAnnotation::getLabel, label);
         if (taskId != null) w.apply("eval_result_id IN (SELECT r.id FROM eval_result r WHERE r.task_id = {0})", taskId);
-        if (q != null && !q.isBlank()) w.and(x -> x.likeRight(EvalAnnotation::getSessionId, q.trim()).or().like(EvalAnnotation::getComment, q.trim()));
+        if (datasetId != null) w.apply("item_id IN (SELECT i.id FROM annotation_item i WHERE i.dataset_id = {0})", datasetId);
+        if (q != null && !q.isBlank()) {
+            String kw = q.trim();
+            w.and(x -> x.likeRight(EvalAnnotation::getSessionId, kw).or().like(EvalAnnotation::getComment, kw)
+                    .or().apply("item_id IN (SELECT i.id FROM annotation_item i WHERE i.input LIKE CONCAT('%', {0}, '%'))", kw));
+        }
         return w.orderByDesc(EvalAnnotation::getUpdatedAt);
     }
 
@@ -307,10 +358,11 @@ public class AnnotationController {
                                                    @RequestParam(required = false) String agentId,
                                                    @RequestParam(required = false) String label,
                                                    @RequestParam(required = false) Long taskId,
+                                                   @RequestParam(required = false) Long datasetId,
                                                    @RequestParam(required = false) String q,
                                                    @RequestParam(defaultValue = "1") long page,
                                                    @RequestParam(defaultValue = "20") long size) {
-        Page<EvalAnnotation> p = annotationMapper.selectPage(new Page<>(page, Math.min(size, 100)), listQuery(mode, agentId, label, taskId, q));
+        Page<EvalAnnotation> p = annotationMapper.selectPage(new Page<>(page, Math.min(size, 100)), listQuery(mode, agentId, label, taskId, datasetId, q));
         Map<String, Object> cache = new HashMap<>();
         return R.ok(PageResult.of(p, a -> row(a, cache, true)));
     }
@@ -321,6 +373,7 @@ public class AnnotationController {
         m.put("id", a.getId());
         m.put("mode", a.getMode());
         m.put("evalResultId", a.getEvalResultId());
+        m.put("itemId", a.getItemId());
         m.put("sessionId", a.getSessionId());
         m.put("agentId", a.getAgentId());
         m.put("score", a.getScore());
@@ -338,15 +391,26 @@ public class AnnotationController {
                 Agent ag = agentMapper.selectById(a.getAgentId());
                 return ag == null ? "已删除的 Agent" : ag.getName();
             }));
-            Map<String, Object> sess = (Map<String, Object>) cache.computeIfAbsent("s" + a.getSessionId(), k -> {
-                ChatSession s = sessionMapper.selectById(a.getSessionId());
-                Map<String, Object> x = new HashMap<>();
-                x.put("title", s == null ? "已删除的会话" : s.getTitle());
-                x.put("modelRef", s == null ? null : s.getModelRef());
-                return x;
-            });
-            m.put("title", sess.get("title"));
-            m.put("modelRef", sess.get("modelRef"));
+            if (a.getItemId() != null) {
+                AnnotationItem it = itemMapper.selectById(a.getItemId());
+                m.put("title", it == null ? "已删除的数据" : RunService.truncate(it.getInput() != null ? it.getInput() : it.getReply(), 80));
+                m.put("itemSeq", it == null ? null : it.getSeq());
+                m.put("datasetId", it == null ? null : it.getDatasetId());
+                m.put("datasetName", it == null ? null : cache.computeIfAbsent("d" + it.getDatasetId(), k -> {
+                    AnnotationDataset d = datasetMapper.selectById(it.getDatasetId());
+                    return d == null ? "已删除的数据集" : d.getName();
+                }));
+            } else if (a.getSessionId() != null) {
+                Map<String, Object> sess = (Map<String, Object>) cache.computeIfAbsent("s" + a.getSessionId(), k -> {
+                    ChatSession s = sessionMapper.selectById(a.getSessionId());
+                    Map<String, Object> x = new HashMap<>();
+                    x.put("title", s == null ? "已删除的会话" : s.getTitle());
+                    x.put("modelRef", s == null ? null : s.getModelRef());
+                    return x;
+                });
+                m.put("title", sess.get("title"));
+                m.put("modelRef", sess.get("modelRef"));
+            }
             if (a.getEvalResultId() != null) {
                 EvalResult r = resultMapper.selectById(a.getEvalResultId());
                 m.put("modelScore", r == null ? null : r.getScore());
@@ -361,7 +425,7 @@ public class AnnotationController {
     @GetMapping("/stats")
     @RequirePerm(Perm.EVAL_VIEW)
     public R<Map<String, Object>> stats(@RequestParam(required = false) String mode) {
-        List<EvalAnnotation> all = annotationMapper.selectList(listQuery(mode, null, null, null, null));
+        List<EvalAnnotation> all = annotationMapper.selectList(listQuery(mode, null, null, null, null, null));
         Map<String, Integer> labels = new LinkedHashMap<>();
         LABELS.keySet().forEach(k -> labels.put(k, 0));
         double sum = 0;
@@ -394,43 +458,59 @@ public class AnnotationController {
         return R.ok(m);
     }
 
-    /** 导出人工审核表 CSV（Excel 可直接打开） */
+    private static final Map<String, String> MODE_NAMES = Map.of("eval", "基于模型评测", "session", "直接基于会话", MODE_DATASET, "基于上传文档");
+
+    /** 导出人工审核表（Excel / CSV）：一条标注一行，带问题、回复和参考答案 */
     @GetMapping("/export")
     @RequirePerm(Perm.EVAL_VIEW)
     public ResponseEntity<byte[]> export(@RequestParam(required = false) String mode, @RequestParam(required = false) String agentId,
                                          @RequestParam(required = false) String label, @RequestParam(required = false) Long taskId,
-                                         @RequestParam(required = false) String q) {
-        StringBuilder sb = new StringBuilder("﻿");
-        sb.append("标注ID,打标模式,会话ID,会话标题,Agent,执行模型,评测任务ID,评测模型,模型评分,人工评分,人工结论,认可模型结论,问题标签,人工意见,修正回复,标注人,标注时间\n");
+                                         @RequestParam(required = false) Long datasetId, @RequestParam(required = false) String q,
+                                         @RequestParam(defaultValue = "csv") String format) {
+        // 前 17 列和原来的 CSV 一样，新增的列接在后面
+        SheetExport.Sheet sheet = new SheetExport.Sheet("人工审核表", List.of("标注ID", "打标模式", "会话ID", "会话标题", "Agent", "执行模型",
+                "评测任务ID", "评测模型", "模型评分", "人工评分", "人工结论", "认可模型结论", "问题标签", "人工意见", "修正回复", "标注人", "标注时间",
+                "问题 / 输入", "回复 / 内容", "参考答案", "数据集", "数据序号", "来源"));
         Map<String, Object> cache = new HashMap<>();
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        for (EvalAnnotation a : annotationMapper.selectList(listQuery(mode, agentId, label, taskId, q).last("limit 10000"))) {
+        for (EvalAnnotation a : annotationMapper.selectList(listQuery(mode, agentId, label, taskId, datasetId, q).last("limit 10000"))) {
             Map<String, Object> r = row(a, cache, true);
-            List<String> tags = new ArrayList<>();
-            if (a.getTags() != null) a.getTags().forEach(t -> tags.add(t.asText()));
-            Object annotator = r.get("annotator");
-            String who = annotator instanceof Map<?, ?> u ? String.valueOf(((Map<?, ?>) u).get("username")) : "";
-            sb.append(String.join(",", List.of(
-                    csv(a.getId()), csv("eval".equals(a.getMode()) ? "基于模型评测" : "直接基于会话"), csv(a.getSessionId()), csv(r.get("title")),
-                    csv(r.get("agentName")), csv(r.get("modelRef")), csv(r.get("taskId")), csv(r.get("judgeModelRef")), csv(r.get("modelScore")),
-                    csv(a.getScore()), csv(a.getLabel() == null ? null : LABELS.get(a.getLabel())),
-                    csv(a.getAgreeWithModel() == null ? null : a.getAgreeWithModel() ? "是" : "否"), csv(String.join("、", tags)),
-                    csv(a.getComment()), csv(a.getCorrectedReply()), csv(who),
-                    csv(a.getUpdatedAt() == null ? null : a.getUpdatedAt().format(fmt))))).append("\n");
+            String who = r.get("annotator") instanceof Map<?, ?> u ? String.valueOf(u.get("username")) : "";
+            String input = null, reply = null, expected = null, source = null;
+            if (a.getItemId() != null) {
+                AnnotationItem it = itemMapper.selectById(a.getItemId());
+                if (it != null) {
+                    input = it.getInput();
+                    reply = it.getReply();
+                    expected = it.getExpected();
+                    source = it.getSource();
+                }
+            } else {
+                EvalResult er = a.getEvalResultId() == null ? null : resultMapper.selectById(a.getEvalResultId());
+                JsonNode c = er == null || er.getCaseData() == null || !er.getCaseData().isObject() ? null : er.getCaseData();
+                String judged = er != null && er.getReplaySessionId() != null && !er.getReplaySessionId().isBlank() ? er.getReplaySessionId() : a.getSessionId();
+                Map<String, String> io = evalService.io(judged, 30_000);
+                input = c != null ? c.path("input").asText("") : io.get("input");
+                reply = io.get("reply");
+                if (c != null) {
+                    expected = c.path("expected").asText(null);
+                    source = c.path("source").asText(null);
+                }
+            }
+            sheet.add(SheetExport.row(a.getId(), MODE_NAMES.getOrDefault(a.getMode(), a.getMode()), a.getSessionId(),
+                    a.getSessionId() == null ? null : r.get("title"), r.get("agentName"), r.get("modelRef"), r.get("taskId"), r.get("judgeModelRef"),
+                    r.get("modelScore"), a.getScore(), a.getLabel() == null ? null : LABELS.get(a.getLabel()),
+                    a.getAgreeWithModel() == null ? null : a.getAgreeWithModel() ? "是" : "否", EvalController.tagsText(a.getTags()),
+                    a.getComment(), a.getCorrectedReply(), who, a.getUpdatedAt(),
+                    input, reply, expected, r.get("datasetName"), r.get("itemSeq"), source));
         }
-        String fn = URLEncoder.encode("人工审核表-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".csv", StandardCharsets.UTF_8);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fn)
-                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
-                .body(sb.toString().getBytes(StandardCharsets.UTF_8));
+        return SheetExport.download("人工审核表-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")), format, List.of(sheet));
     }
 
-    private static String csv(Object v) {
-        if (v == null) return "";
-        String s = v instanceof JsonNode n ? n.asText() : String.valueOf(v);
-        // 防止 Excel 把内容当公式执行
-        if (!s.isEmpty() && "=+-@".indexOf(s.charAt(0)) >= 0 && !(v instanceof Number)) s = "'" + s;
-        return "\"" + s.replace("\"", "\"\"") + "\"";
+    private String datasetName(Map<Long, String> cache, Long id) {
+        return cache.computeIfAbsent(id, k -> {
+            AnnotationDataset d = datasetMapper.selectById(k);
+            return d == null ? "已删除的数据集" : d.getName();
+        });
     }
 
     private String agentName(Map<String, String> cache, String id) {

@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from . import codeblocks, config, convert, dependency, feishu, knowledge, llm
+from . import codeblocks, config, convert, dependency, docparse, feishu, knowledge, llm
 from .agent import Run
 from .http_tools import call_cloudlog, call_openapi
 from .mcp import MCPClient, discover
@@ -228,6 +228,17 @@ async def docs_convert(body: dict):
         return {"text": await asyncio.to_thread(convert.to_markdown, body["file_path"])}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"转换失败：{e}")
+
+
+@app.post("/docs/extract", dependencies=[Depends(auth)])
+async def docs_extract(body: dict):
+    """评测用例：解析用户上传的 Excel / CSV / JSON / PDF / Word / TXT / Markdown"""
+    try:
+        return await asyncio.to_thread(docparse.extract, body["file_path"], body.get("file_name") or "")
+    except docparse.DocError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"文档解析失败：{e}")
 
 
 # ------------------------------------------------------------------ 飞书

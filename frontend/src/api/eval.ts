@@ -15,16 +15,96 @@ export const evalApi = {
   rerun: (id: number) => http.post(`/evals/results/${id}/rerun`),
   candidates: (data: { agentIds: string[]; filters: any; taskId?: number; page?: number; size?: number }) =>
     http.post<Page<any>>('/evals/candidates', data),
+  /** 用例评测：任务的全部用例 */
+  cases: (id: number) => http.get<CaseItem[]>(`/evals/${id}/cases`),
+  /** 上传文档解析（不保存）：表格返回各工作表的行和猜测的列对应，文本返回全文和识别出的问答 */
+  parseDoc: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<any>('/evals/cases/parse', fd) },
+  /** 用模型按文档内容生成用例（不保存） */
+  generateCases: (data: { modelRef: string; text: string; count: number; hint?: string; fileName?: string }) =>
+    http.post<{ cases: CaseItem[]; truncated: boolean; usedChars: number; usage: any }>('/evals/cases/generate', data),
+  /** 导出评测结果（Excel / CSV），筛选条件和结果列表一致 */
+  resultsExportUrl: (q: Record<string, any>) => authedUrl('/evals/results/export', q),
 }
+
+/** 导出格式 */
+export const EXPORT_FORMATS = [
+  { value: 'xlsx', label: 'Excel（.xlsx）' },
+  { value: 'csv', label: 'CSV（.csv）' },
+]
+
+/** 用隐藏的 a 标签下载（文件名取服务端给的） */
+export function downloadUrl(url: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = ''
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+/** 评测用例 */
+export interface CaseItem {
+  id?: number
+  seq?: number
+  input: string
+  expected?: string | null
+  criteria?: string | null
+  source?: string | null
+}
+
+export const MAX_CASES = 500
+export const CASE_DOC_ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.docx,.txt,.md,.markdown,.json,.jsonl'
+
+/** 评测数据来源 */
+export const SOURCE_TYPES = [
+  { value: 'sessions', label: 'Agent 执行记录', desc: '评测已经发生的会话：直接读日志，或换个模型重放后再评测' },
+  { value: 'dataset', label: '评测用例（上传文档）', desc: '上传 Excel / PDF / Word 等解析成用例，逐条调用 Agent 执行后按参考答案打分' },
+]
 
 export const annotationApi = {
   queue: (q: Record<string, any>) => http.get<Page<any>>('/annotations/queue', q),
-  target: (mode: string, evalResultId?: number, sessionId?: string) => http.get<{ mine: any; all: any[] }>('/annotations/target', { mode, evalResultId, sessionId }),
+  target: (mode: string, evalResultId?: number, sessionId?: string, itemId?: number) =>
+    http.get<{ mine: any; all: any[] }>('/annotations/target', { mode, evalResultId, sessionId, itemId }),
   save: (data: any) => http.post<any>('/annotations', data),
   remove: (id: number) => http.del(`/annotations/${id}`),
   list: (q: Record<string, any>) => http.get<Page<any>>('/annotations', q),
   stats: (mode?: string) => http.get<any>('/annotations/stats', { mode }),
   exportUrl: (q: Record<string, any>) => authedUrl('/annotations/export', q),
+
+  // ---------- 基于上传文档打标 ----------
+  datasets: () => http.get<AnnotationDataset[]>('/annotations/datasets'),
+  /** 上传文档解析（不保存），返回格式和评测用例解析一样 */
+  parseDataset: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<any>('/annotations/datasets/parse', fd) },
+  createDataset: (data: { name: string; fileName?: string; columns: DatasetColumn[]; items: DatasetItemInput[] }) =>
+    http.post<AnnotationDataset>('/annotations/datasets', data),
+  renameDataset: (id: number, name: string) => http.put(`/annotations/datasets/${id}`, { name }),
+  removeDataset: (id: number) => http.del<{ items: number; annotations: number }>(`/annotations/datasets/${id}`),
+  item: (id: number) => http.get<any>(`/annotations/items/${id}`),
+  datasetExportUrl: (id: number, format: string) => authedUrl(`/annotations/datasets/${id}/export`, { format }),
+}
+
+/** 打标数据集的列：input=问题，reply=待打标的回复，expected=参考答案，extra=其他信息 */
+export interface DatasetColumn { role: 'input' | 'reply' | 'expected' | 'extra'; name: string }
+export interface DatasetItemInput { input?: string; reply?: string; expected?: string; extra?: string[]; source?: string }
+export interface AnnotationDataset {
+  id: number
+  name: string
+  fileName?: string
+  fieldDefs: DatasetColumn[]
+  itemCount: number
+  annotatedCount: number
+  myCount: number
+  creatorId: number
+  creator?: any
+  createdAt: string
+}
+export const MAX_DATASET_ITEMS = 2000
+
+/** 打标模式 */
+export const ANNOTATION_MODES: Record<string, { label: string; tone: string }> = {
+  eval: { label: '模型评测', tone: 'tag-purple' },
+  session: { label: '会话', tone: 'tag-cyan' },
+  dataset: { label: '上传文档', tone: 'tag-blue' },
 }
 
 export const TRIGGER_MODES = [
