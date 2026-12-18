@@ -88,6 +88,11 @@ public class DataSeeder implements ApplicationRunner {
         addColumn("eval_task", "source_type", "VARCHAR(16) NOT NULL DEFAULT 'sessions' COMMENT '评测数据来源：sessions=Agent 执行记录；dataset=评测用例' AFTER agent_ids");
         addColumn("eval_result", "case_id", "BIGINT NULL COMMENT '用例评测：评测用例 id' AFTER session_last_event_at");
         addColumn("eval_result", "case_data", "JSON NULL COMMENT '用例评测：执行时的用例快照' AFTER case_id");
+        // 人工打标支持上传文档（annotation_dataset / annotation_item 表由 schema.sql 建）
+        if (addColumn("eval_annotation", "item_id", "BIGINT NULL COMMENT '上传文档打标：打标数据 id' AFTER eval_result_id")) {
+            jdbc.execute("ALTER TABLE eval_annotation ADD KEY idx_item (item_id)");
+        }
+        makeNullable("eval_annotation", "session_id", "VARCHAR(36) NULL COMMENT '上传文档打标时为空'");
     }
 
     private boolean addColumn(String table, String column, String definition) {
@@ -98,6 +103,15 @@ public class DataSeeder implements ApplicationRunner {
         jdbc.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
         log.info("schema migrated: {}.{} added", table, column);
         return true;
+    }
+
+    private void makeNullable(String table, String column, String definition) {
+        List<String> n = jdbc.queryForList(
+                "SELECT IS_NULLABLE FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
+                String.class, table, column);
+        if (n.isEmpty() || !"NO".equals(n.get(0))) return;
+        jdbc.execute("ALTER TABLE " + table + " MODIFY COLUMN " + column + " " + definition);
+        log.info("schema migrated: {}.{} now nullable", table, column);
     }
 
     private void seedRole(String code, String name, String desc, Set<String> perms) {

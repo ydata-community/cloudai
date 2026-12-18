@@ -143,15 +143,61 @@ public final class EvalEntities {
         private LocalDateTime updatedAt;
     }
 
+    /** 人工打标数据集：用户上传的 Excel / PDF / Word 等文档解析得到，逐条人工打标 */
+    @Data
+    @TableName(value = "annotation_dataset", autoResultMap = true)
+    public static class AnnotationDataset {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private String spaceId;
+        private String name;
+        /** 上传的文件名 */
+        private String fileName;
+        /** 列定义 [{role: input/reply/expected/extra, name}]，role=extra 的顺序对应 AnnotationItem.extra */
+        @TableField(typeHandler = JsonNodeTypeHandler.class)
+        private JsonNode fieldDefs;
+        private Integer itemCount;
+        private Long creatorId;
+        private LocalDateTime createdAt;
+        @TableField(fill = FieldFill.INSERT_UPDATE)
+        private LocalDateTime updatedAt;
+    }
+
+    /** 人工打标数据：上传文档里的一行（或一组问答） */
+    @Data
+    @TableName(value = "annotation_item", autoResultMap = true)
+    public static class AnnotationItem {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private String spaceId;
+        private Long datasetId;
+        private Integer seq;
+        /** 问题 / 用户输入 */
+        private String input;
+        /** 待打标的回复 / 内容 */
+        private String reply;
+        /** 参考答案 */
+        private String expected;
+        /** 其他列的值，顺序对应数据集 fieldDefs 里 role=extra 的列 */
+        @TableField(typeHandler = JsonNodeTypeHandler.class)
+        private JsonNode extra;
+        /** 来源：文件名 · 工作表 第 N 行 */
+        private String source;
+        private LocalDateTime createdAt;
+    }
+
     @Data
     @TableName(value = "eval_annotation", autoResultMap = true)
     public static class EvalAnnotation {
         @TableId(type = IdType.AUTO)
         private Long id;
         private String spaceId;
-        /** eval=基于模型评测结果 / session=直接基于会话 */
+        /** eval=基于模型评测结果 / session=直接基于会话 / dataset=基于上传文档 */
         private String mode;
         private Long evalResultId;
+        /** dataset 模式：打标数据 id（annotation_item） */
+        private Long itemId;
+        /** dataset 模式为空 */
         private String sessionId;
         private String agentId;
         @TableField(updateStrategy = FieldStrategy.ALWAYS)

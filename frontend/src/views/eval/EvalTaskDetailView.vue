@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Play, Pause, Zap, Pencil, RefreshCw, Loader2, Square, ClipboardCheck, Repeat, ExternalLink, ListChecks } from 'lucide-vue-next'
-import { evalApi, RUN_STATUS, RESULT_STATUS, TRIGGER_LABEL, LABEL_MAP, SESSION_SOURCES, SESSION_STATUSES, type CaseItem } from '@/api/eval'
+import { ArrowLeft, Play, Pause, Zap, Pencil, RefreshCw, Loader2, Square, ClipboardCheck, Repeat, ExternalLink, ListChecks, Download, ChevronDown, FileSpreadsheet, FileText } from 'lucide-vue-next'
+import { evalApi, downloadUrl, RUN_STATUS, RESULT_STATUS, TRIGGER_LABEL, LABEL_MAP, SESSION_SOURCES, SESSION_STATUSES, type CaseItem } from '@/api/eval'
 import { useAuth } from '@/stores/auth'
 import Select from '@/components/ui/Select.vue'
 import SearchInput from '@/components/ui/SearchInput.vue'
 import Pagination from '@/components/ui/Pagination.vue'
 import Empty from '@/components/ui/Empty.vue'
+import DropdownMenu from '@/components/ui/DropdownMenu.vue'
 import EvalTaskModal from '@/components/eval/EvalTaskModal.vue'
 import ReviewDrawer from '@/components/eval/ReviewDrawer.vue'
 import ScoreBadge from '@/components/eval/ScoreBadge.vue'
@@ -55,13 +56,15 @@ const SCORE_FILTERS = [
   { label: '全部分数', value: '' }, { label: '不及格', value: 'fail' }, { label: '及格', value: 'pass' },
   { label: '85 分以上', value: '85' }, { label: '60 分以下', value: 'lt60' },
 ]
-async function loadResults() {
+function resultFilters() {
   const s = scoreFilter.value
-  const r = await evalApi.results({
+  return {
     taskId: id.value, runId: runFilter.value || undefined, q: q.value, status: statusFilter.value, annotated: annotated.value,
     passed: s === 'fail' ? false : s === 'pass' ? true : undefined, minScore: s === '85' ? 85 : undefined, maxScore: s === 'lt60' ? 59.99 : undefined,
-    page: rPage.value, size: 20,
-  })
+  }
+}
+async function loadResults() {
+  const r = await evalApi.results({ ...resultFilters(), page: rPage.value, size: 20 })
   results.value = r.records
   rTotal.value = r.total
 }
@@ -126,10 +129,29 @@ function viewRun(r: any) {
 
 const editOpen = ref(false)
 
+// ---------------- 导出结果（按当前筛选） ----------------
+function exportResults(format: 'xlsx' | 'csv') {
+  if (!rTotal.value) return toast.warning('当前筛选下没有评测结果')
+  downloadUrl(evalApi.resultsExportUrl({ ...resultFilters(), format }))
+  toast.info(rTotal.value > 10000 ? '结果超过 1 万条，只导出最新的 1 万条' : `正在导出 ${rTotal.value} 条结果`)
+}
+const exportItems = [
+  { label: 'Excel（含任务概况）', icon: FileSpreadsheet, onClick: () => exportResults('xlsx') },
+  { label: 'CSV', icon: FileText, onClick: () => exportResults('csv') },
+]
+
 // ---------------- 详情抽屉 ----------------
-const drawerIdx = ref(-1)
-const current = computed(() => results.value[drawerIdx.value])
-function open(i: number) { drawerIdx.value = i }
+// 抽屉记住结果 id（不是行号）：执行中每 4 秒刷新、保存后刷新，行号都可能变
+const currentId = ref<number | null>(null)
+const openedAt = ref(-1)
+const drawerIdx = computed(() => (currentId.value == null ? -1 : results.value.findIndex((r) => r.id === currentId.value)))
+watch(drawerIdx, (i) => { if (i >= 0) openedAt.value = i })
+function open(i: number) {
+  currentId.value = results.value[i]?.id ?? null
+  openedAt.value = i
+}
+function nextResult() { open(drawerIdx.value >= 0 ? drawerIdx.value + 1 : openedAt.value) }
+const hasNextResult = computed(() => (drawerIdx.value >= 0 ? drawerIdx.value < results.value.length - 1 : openedAt.value < results.value.length))
 
 const filterText = computed(() => {
   const f = task.value?.filters || {}
@@ -207,6 +229,11 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
           <Select v-model="statusFilter" :options="[{ label: '全部状态', value: '' }, ...Object.entries(RESULT_STATUS).map(([k, v]) => ({ label: v.label, value: k }))]" style="width: 120px" />
           <Select v-model="annotated" :options="[{ label: '全部标注', value: '' }, { label: '已人工标注', value: 'yes' }, { label: '未人工标注', value: 'no' }]" style="width: 130px" />
           <Select v-model="runFilter" :options="runOptions" style="width: 190px" />
+          <div style="margin-left: auto">
+            <DropdownMenu :items="exportItems">
+              <button class="btn btn-sm" title="按当前筛选导出：问题、参考答案、Agent 回复、得分、各维度分、评测意见和人工标注"><Download />导出结果<ChevronDown /></button>
+            </DropdownMenu>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="table">
@@ -296,8 +323,8 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
     </template>
 
     <EvalTaskModal :open="editOpen" :task="task" @close="editOpen = false" @saved="casesLoadedFor = 0; loadAll()" />
-    <ReviewDrawer :open="!!current" mode="eval" :eval-result-id="current?.id" :has-next="drawerIdx < results.length - 1"
-                  @close="drawerIdx = -1" @saved="loadResults(); loadTask()" @next="drawerIdx++" />
+    <ReviewDrawer :open="currentId != null" mode="eval" :eval-result-id="currentId" :has-next="hasNextResult"
+                  @close="currentId = null" @saved="loadResults(); loadTask()" @next="nextResult" />
   </div>
 </template>
 

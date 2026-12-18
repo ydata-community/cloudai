@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ExternalLink, RotateCw, Sparkles, ThumbsUp, ThumbsDown, Trash2, ChevronRight, Loader2, AlertTriangle, Lightbulb, Wand2, ListChecks } from 'lucide-vue-next'
+import { ExternalLink, RotateCw, Sparkles, ThumbsUp, ThumbsDown, Trash2, ChevronRight, Loader2, AlertTriangle, Lightbulb, Wand2, ListChecks, FileText } from 'lucide-vue-next'
 import Drawer from '@/components/ui/Drawer.vue'
 import MarkdownView from '@/components/ui/MarkdownView.vue'
 import MessageList from '@/components/chat/MessageList.vue'
 import ScoreBadge from './ScoreBadge.vue'
-import { evalApi, annotationApi, LABELS, LABEL_MAP, ISSUE_TAGS, SEVERITY, RESULT_STATUS, scoreTone, fmtScore } from '@/api/eval'
+import { evalApi, annotationApi, LABELS, LABEL_MAP, ISSUE_TAGS, SEVERITY, RESULT_STATUS, ANNOTATION_MODES, scoreTone, fmtScore } from '@/api/eval'
 import { sessionApi, type SessionEvent } from '@/api/session'
 import { useAuth } from '@/stores/auth'
 import { confirm, toast } from '@/components/ui/toast'
 import { duration, fmtTime, shortId } from '@/utils/format'
 
-const props = defineProps<{ open: boolean; mode: 'eval' | 'session'; evalResultId?: number | null; sessionId?: string | null; hasNext?: boolean }>()
+/** mode：eval 基于模型评测 / session 直接基于会话 / dataset 基于上传文档（itemId 为打标数据 id） */
+const props = defineProps<{ open: boolean; mode: 'eval' | 'session' | 'dataset'; evalResultId?: number | null; sessionId?: string | null; itemId?: number | null; hasNext?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void; (e: 'next'): void }>()
 
 const auth = useAuth()
@@ -21,6 +22,7 @@ const canAnnotate = computed(() => auth.can('eval:annotate'))
 const canEdit = computed(() => auth.can('eval:edit'))
 
 const result = ref<any>(null)
+const item = ref<any>(null)
 const events = ref<SessionEvent[]>([])
 const view = ref<'original' | 'replay'>('original')
 const loading = ref(false)
@@ -30,7 +32,7 @@ const saving = ref(false)
 const customTag = ref('')
 const rightTab = ref<'eval' | 'annotate'>('eval')
 
-const sid = computed(() => (props.mode === 'eval' ? result.value?.sessionId : props.sessionId) || '')
+const sid = computed(() => (props.mode === 'eval' ? result.value?.sessionId : props.mode === 'session' ? props.sessionId : '') || '')
 const shownSession = computed(() => (view.value === 'replay' && result.value?.replaySessionId ? result.value.replaySessionId : sid.value))
 
 function blankForm() {
@@ -40,12 +42,14 @@ function blankForm() {
 async function load() {
   loading.value = true
   result.value = null
+  item.value = null
   events.value = []
   view.value = 'original'
   form.value = blankForm()
   rightTab.value = props.mode === 'eval' ? 'eval' : 'annotate'
   try {
     if (props.mode === 'eval' && props.evalResultId) result.value = await evalApi.result(props.evalResultId)
+    if (props.mode === 'dataset' && props.itemId) item.value = await annotationApi.item(props.itemId)
     await Promise.all([loadEvents(), loadAnnotations()])
   } finally {
     loading.value = false
@@ -56,14 +60,15 @@ async function loadEvents() {
   events.value = await sessionApi.events(shownSession.value).catch(() => [])
 }
 async function loadAnnotations() {
-  const r = await annotationApi.target(props.mode, props.evalResultId || undefined, props.mode === 'session' ? sid.value : undefined)
+  const r = await annotationApi.target(props.mode, props.evalResultId || undefined, props.mode === 'session' ? sid.value : undefined,
+    props.mode === 'dataset' ? props.itemId || undefined : undefined)
   others.value = r.all.filter((a: any) => !a.mine)
   const m = r.mine
   form.value = m
     ? { id: m.id, score: m.score, label: m.label || '', tags: [...(m.tags || [])], agreeWithModel: m.agreeWithModel, comment: m.comment || '', correctedReply: m.correctedReply || '' }
     : blankForm()
 }
-watch(() => [props.open, props.evalResultId, props.sessionId], () => props.open && load())
+watch(() => [props.open, props.evalResultId, props.sessionId, props.itemId], () => props.open && load())
 watch(view, loadEvents)
 
 // 运行中的结果自动刷新
@@ -95,7 +100,8 @@ async function save(goNext = false) {
   saving.value = true
   try {
     await annotationApi.save({
-      mode: props.mode, evalResultId: props.mode === 'eval' ? props.evalResultId : null, sessionId: sid.value,
+      mode: props.mode, evalResultId: props.mode === 'eval' ? props.evalResultId : null, sessionId: sid.value || null,
+      itemId: props.mode === 'dataset' ? props.itemId : null,
       score: v.score === '' ? null : v.score, label: v.label || null, tags: v.tags, agreeWithModel: props.mode === 'eval' ? v.agreeWithModel : null,
       comment: v.comment, correctedReply: v.correctedReply,
     })
@@ -124,6 +130,16 @@ function openSession(id: string) {
   router.push(`/sessions/${id}`)
 }
 const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle : '') || '会话详情')
+const heading = computed(() => {
+  if (props.mode === 'eval') return title.value
+  if (props.mode === 'dataset') return item.value ? `${item.value.datasetName} · 第 ${item.value.seq} 条` : '文档打标'
+  return '会话打标'
+})
+const MODE_TAG: Record<string, string> = { eval: '基于模型评测', session: '直接基于会话', dataset: '基于上传文档' }
+/** 回复里有 Markdown 标记（标题、列表、表格、代码块、加粗）才按 Markdown 显示，否则保留原样换行 */
+function looksMarkdown(s?: string) {
+  return !!s && (/(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|\|.*\||```)/.test(s) || /\*\*[^*\n]+\*\*/.test(s))
+}
 </script>
 
 <template>
@@ -131,11 +147,12 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
     <template #header>
       <div style="flex: 1; min-width: 0">
         <div class="row" style="gap: 8px">
-          <h3 class="drawer-title ellipsis">{{ mode === 'eval' ? title : '会话打标' }}</h3>
-          <span class="tag" :class="mode === 'eval' ? 'tag-purple' : 'tag-cyan'">{{ mode === 'eval' ? '基于模型评测' : '直接基于会话' }}</span>
+          <h3 class="drawer-title ellipsis">{{ heading }}</h3>
+          <span class="tag" :class="ANNOTATION_MODES[mode]?.tone">{{ MODE_TAG[mode] }}</span>
         </div>
         <div class="tiny muted row" style="gap: 10px; margin-top: 4px">
-          <span v-if="result?.caseData" class="mono">用例 #{{ result.caseData.seq }}<template v-if="sid"> · 会话 {{ shortId(sid, 12) }}</template></span>
+          <span v-if="mode === 'dataset'" class="ellipsis">{{ item?.source || '上传的文档' }}</span>
+          <span v-else-if="result?.caseData" class="mono">用例 #{{ result.caseData.seq }}<template v-if="sid"> · 会话 {{ shortId(sid, 12) }}</template></span>
           <span v-else class="mono">会话 {{ shortId(sid, 12) }}</span>
           <template v-if="result"><span>{{ result.agentName }} v{{ result.agentVersion }}</span><span>执行模型 {{ result.sessionModelRef }}</span><span>评测任务 {{ result.taskName }}</span></template>
         </div>
@@ -143,8 +160,39 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
     </template>
 
     <div class="layout">
+      <!-- 左：上传文档的一条数据 -->
+      <section v-if="mode === 'dataset'" class="left">
+        <div class="left-head"><FileText class="lh-ico" /><span class="bold small">待打标内容</span></div>
+        <div class="trace">
+          <div v-if="loading && !item" class="empty-box">加载中…</div>
+          <template v-else-if="item">
+            <div v-if="item.input" class="blk">
+              <div class="blk-k">{{ item.names?.input || '问题' }}</div>
+              <div class="blk-v pre">{{ item.input }}</div>
+            </div>
+            <div v-if="item.reply || item.names?.reply" class="blk main">
+              <div class="blk-k">{{ item.names?.reply || '回复' }}<span class="tiny muted">（要打标的内容）</span></div>
+              <div class="blk-v">
+                <MarkdownView v-if="looksMarkdown(item.reply)" :source="item.reply" compact />
+                <div v-else-if="item.reply" class="pre">{{ item.reply }}</div>
+                <div v-else class="muted">这一行没有回复内容</div>
+              </div>
+            </div>
+            <div v-if="item.expected" class="blk">
+              <div class="blk-k">{{ item.names?.expected || '参考答案' }}</div>
+              <div class="blk-v pre">{{ item.expected }}</div>
+            </div>
+            <div v-if="item.fields?.length" class="blk">
+              <div class="blk-k">其他信息</div>
+              <dl class="kv"><template v-for="f in item.fields" :key="f.name"><dt>{{ f.name }}</dt><dd>{{ f.value }}</dd></template></dl>
+            </div>
+          </template>
+          <div v-else class="empty-box">这条数据已被删除</div>
+        </div>
+      </section>
+
       <!-- 左：会话轨迹 -->
-      <section class="left">
+      <section v-else class="left">
         <div class="left-head">
           <div v-if="result?.replaySessionId" class="segmented">
             <button :class="{ active: view === 'original' }" @click="view = 'original'">原会话</button>
@@ -234,7 +282,14 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
         </template>
 
         <!-- 人工打标 -->
-        <template v-if="mode === 'session' || rightTab === 'annotate'">
+        <template v-if="mode !== 'eval' || rightTab === 'annotate'">
+          <div v-if="mode === 'eval' && result?.caseData" class="case-card compact">
+            <div class="case-head"><ListChecks /><span class="bold">评测用例 #{{ result.caseData.seq }}</span></div>
+            <div class="case-k">问题</div>
+            <div class="case-v">{{ result.caseData.input }}</div>
+            <template v-if="result.caseData.expected"><div class="case-k">参考答案</div><div class="case-v">{{ result.caseData.expected }}</div></template>
+            <template v-if="result.caseData.criteria"><div class="case-k">评分要点</div><div class="case-v">{{ result.caseData.criteria }}</div></template>
+          </div>
           <div v-if="!canAnnotate" class="notice notice-warn" style="margin-bottom: 12px">你没有「人工打标」权限，只能查看标注</div>
           <fieldset class="fieldset" :disabled="!canAnnotate">
             <legend>我的标注<span v-if="form.id" class="tag tag-green" style="margin-left: 8px">已标注</span></legend>
@@ -269,7 +324,7 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
             <div class="field"><label>人工意见</label><textarea v-model="form.comment" class="textarea" rows="3" placeholder="说明打分依据、问题所在、期望的处理方式" /></div>
             <div class="field">
               <label>修正后的回复 <button v-if="result?.improvedReply" class="link-btn tiny" style="margin-left: auto" @click="useImproved"><Sparkles style="width: 12px" /> 填入模型建议改写</button></label>
-              <textarea v-model="form.correctedReply" class="textarea" rows="5" placeholder="可选：期望 Agent 给出的回复，可作为后续优化提示词或训练数据" />
+              <textarea v-model="form.correctedReply" class="textarea" rows="5" :placeholder="mode === 'dataset' ? '可选：你认为正确或更好的回复，导出时一起带上' : '可选：期望 Agent 给出的回复，可作为后续优化提示词或训练数据'" />
             </div>
             <div v-if="canAnnotate" class="row" style="gap: 8px">
               <button v-if="form.id" class="btn btn-danger-ghost" @click="removeMine"><Trash2 /> 删除</button>
@@ -312,6 +367,16 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
 .case-head .tiny { margin-left: auto; max-width: 55%; }
 .case-k { font-size: 11.5px; color: var(--text-3); margin-top: 6px; }
 .case-v { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 150px; overflow: auto; }
+.case-card.compact .case-v { max-height: 96px; }
+.lh-ico { width: 14px; height: 14px; color: var(--primary); }
+.blk { margin-bottom: 14px; }
+.blk-k { font-size: 12px; color: var(--text-3); margin-bottom: 6px; display: flex; align-items: center; gap: 4px; }
+.blk-v { font-size: 13.5px; line-height: 1.7; word-break: break-word; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elev); }
+.blk.main .blk-v { border-color: var(--primary); box-shadow: var(--ring); }
+.pre { white-space: pre-wrap; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 12.5px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-muted); }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .sec-title svg { width: 14px; height: 14px; color: var(--text-3); }
 .sec-title .count { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--bg-muted); color: var(--text-3); }
 .dims { display: grid; gap: 10px; }

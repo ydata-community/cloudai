@@ -159,13 +159,19 @@ public class EvalService {
 
     /** 会话首条用户输入与最后一条回复（列表预览） */
     public Map<String, String> preview(String sessionId) {
+        return io(sessionId, 200);
+    }
+
+    /** 会话首条用户输入与最后一条 Agent 回复，各截到 limit 字（导出用较大的 limit） */
+    public Map<String, String> io(String sessionId, int limit) {
+        Map<String, String> m = new HashMap<>();
+        if (sessionId == null || sessionId.isBlank()) return m;
         SessionEvent first = eventMapper.selectOne(new LambdaQueryWrapper<SessionEvent>().eq(SessionEvent::getSessionId, sessionId)
                 .eq(SessionEvent::getType, "input").orderByAsc(SessionEvent::getSeq).last("limit 1"));
         SessionEvent last = eventMapper.selectOne(new LambdaQueryWrapper<SessionEvent>().eq(SessionEvent::getSessionId, sessionId)
                 .eq(SessionEvent::getType, "agent").orderByDesc(SessionEvent::getSeq).last("limit 1"));
-        Map<String, String> m = new HashMap<>();
-        m.put("input", first == null ? null : RunService.truncate(first.getContent(), 200));
-        m.put("reply", last == null ? null : RunService.truncate(last.getContent(), 200));
+        m.put("input", first == null ? null : RunService.truncate(first.getContent(), limit));
+        m.put("reply", last == null ? null : RunService.truncate(last.getContent(), limit));
         return m;
     }
 

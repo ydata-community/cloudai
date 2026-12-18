@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cloudai.entity.*;
 import com.cloudai.entity.AgentLinks.AgentFavorite;
 import com.cloudai.entity.AgentLinks.AgentGrant;
+import com.cloudai.entity.EvalEntities.AnnotationDataset;
+import com.cloudai.entity.EvalEntities.AnnotationItem;
 import com.cloudai.entity.EvalEntities.EvalAnnotation;
 import com.cloudai.entity.EvalEntities.EvalCase;
 import com.cloudai.entity.EvalEntities.EvalResult;
@@ -59,6 +61,8 @@ public final class Mappers {
     @Mapper public interface EvalResultMapper extends BaseMapper<EvalResult> {}
     @Mapper public interface EvalAnnotationMapper extends BaseMapper<EvalAnnotation> {}
     @Mapper public interface EvalCaseMapper extends BaseMapper<EvalCase> {}
+    @Mapper public interface AnnotationDatasetMapper extends BaseMapper<AnnotationDataset> {}
+    @Mapper public interface AnnotationItemMapper extends BaseMapper<AnnotationItem> {}
 
     @Mapper public interface RsiTaskMapper extends BaseMapper<RsiTask> {}
     @Mapper public interface RsiRunMapper extends BaseMapper<RsiRun> {}
