@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ExternalLink, RotateCw, Sparkles, ThumbsUp, ThumbsDown, Trash2, ChevronRight, Loader2, AlertTriangle, Lightbulb, Wand2 } from 'lucide-vue-next'
+import { ExternalLink, RotateCw, Sparkles, ThumbsUp, ThumbsDown, Trash2, ChevronRight, Loader2, AlertTriangle, Lightbulb, Wand2, ListChecks } from 'lucide-vue-next'
 import Drawer from '@/components/ui/Drawer.vue'
 import MarkdownView from '@/components/ui/MarkdownView.vue'
 import MessageList from '@/components/chat/MessageList.vue'
@@ -135,7 +135,8 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
           <span class="tag" :class="mode === 'eval' ? 'tag-purple' : 'tag-cyan'">{{ mode === 'eval' ? '基于模型评测' : '直接基于会话' }}</span>
         </div>
         <div class="tiny muted row" style="gap: 10px; margin-top: 4px">
-          <span class="mono">会话 {{ shortId(sid, 12) }}</span>
+          <span v-if="result?.caseData" class="mono">用例 #{{ result.caseData.seq }}<template v-if="sid"> · 会话 {{ shortId(sid, 12) }}</template></span>
+          <span v-else class="mono">会话 {{ shortId(sid, 12) }}</span>
           <template v-if="result"><span>{{ result.agentName }} v{{ result.agentVersion }}</span><span>执行模型 {{ result.sessionModelRef }}</span><span>评测任务 {{ result.taskName }}</span></template>
         </div>
       </div>
@@ -169,6 +170,14 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
 
         <!-- 模型评测 -->
         <template v-if="mode === 'eval' && rightTab === 'eval' && result">
+          <div v-if="result.caseData" class="case-card">
+            <div class="case-head"><ListChecks /><span class="bold">评测用例 #{{ result.caseData.seq }}</span><span v-if="result.caseData.source" class="tiny muted ellipsis">{{ result.caseData.source }}</span></div>
+            <div class="case-k">问题</div>
+            <div class="case-v">{{ result.caseData.input }}</div>
+            <div class="case-k">参考答案</div>
+            <div class="case-v" :class="{ muted: !result.caseData.expected }">{{ result.caseData.expected || '未提供，评测模型按 Agent 设定和常识判断' }}</div>
+            <template v-if="result.caseData.criteria"><div class="case-k">评分要点</div><div class="case-v">{{ result.caseData.criteria }}</div></template>
+          </div>
           <div v-if="result.status !== 'success'" class="card card-pad">
             <div class="row" style="gap: 8px">
               <Loader2 v-if="result.status === 'pending' || result.status === 'running'" class="spin" style="width: 16px" />
@@ -297,6 +306,12 @@ const title = computed(() => (props.mode === 'eval' ? result.value?.sessionTitle
 .right { overflow: auto; max-height: calc(100vh - 120px); padding-right: 2px; }
 .score-card { display: flex; gap: 14px; align-items: flex-start; padding: 14px; margin-bottom: 14px; }
 .sec-title { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; margin: 16px 0 8px; }
+.case-card { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; background: var(--bg-muted); }
+.case-head { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 6px; min-width: 0; }
+.case-head svg { width: 14px; height: 14px; color: var(--primary); flex-shrink: 0; }
+.case-head .tiny { margin-left: auto; max-width: 55%; }
+.case-k { font-size: 11.5px; color: var(--text-3); margin-top: 6px; }
+.case-v { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 150px; overflow: auto; }
 .sec-title svg { width: 14px; height: 14px; color: var(--text-3); }
 .sec-title .count { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--bg-muted); color: var(--text-3); }
 .dims { display: grid; gap: 10px; }

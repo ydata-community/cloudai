@@ -15,7 +15,33 @@ export const evalApi = {
   rerun: (id: number) => http.post(`/evals/results/${id}/rerun`),
   candidates: (data: { agentIds: string[]; filters: any; taskId?: number; page?: number; size?: number }) =>
     http.post<Page<any>>('/evals/candidates', data),
+  /** 用例评测：任务的全部用例 */
+  cases: (id: number) => http.get<CaseItem[]>(`/evals/${id}/cases`),
+  /** 上传文档解析（不保存）：表格返回各工作表的行和猜测的列对应，文本返回全文和识别出的问答 */
+  parseDoc: (file: File) => { const fd = new FormData(); fd.append('file', file); return http.upload<any>('/evals/cases/parse', fd) },
+  /** 用模型按文档内容生成用例（不保存） */
+  generateCases: (data: { modelRef: string; text: string; count: number; hint?: string; fileName?: string }) =>
+    http.post<{ cases: CaseItem[]; truncated: boolean; usedChars: number; usage: any }>('/evals/cases/generate', data),
 }
+
+/** 评测用例 */
+export interface CaseItem {
+  id?: number
+  seq?: number
+  input: string
+  expected?: string | null
+  criteria?: string | null
+  source?: string | null
+}
+
+export const MAX_CASES = 500
+export const CASE_DOC_ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.docx,.txt,.md,.markdown,.json,.jsonl'
+
+/** 评测数据来源 */
+export const SOURCE_TYPES = [
+  { value: 'sessions', label: 'Agent 执行记录', desc: '评测已经发生的会话：直接读日志，或换个模型重放后再评测' },
+  { value: 'dataset', label: '评测用例（上传文档）', desc: '上传 Excel / PDF / Word 等解析成用例，逐条调用 Agent 执行后按参考答案打分' },
+]
 
 export const annotationApi = {
   queue: (q: Record<string, any>) => http.get<Page<any>>('/annotations/queue', q),

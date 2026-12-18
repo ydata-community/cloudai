@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bot, Check, CheckCircle2, X, Search, Hand, CalendarClock, Zap } from 'lucide-vue-next'
+import { Bot, Check, CheckCircle2, X, Search, Hand, CalendarClock, Zap, History, FileUp } from 'lucide-vue-next'
 import Modal from '@/components/ui/Modal.vue'
 import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
 import Pagination from '@/components/ui/Pagination.vue'
-import { evalApi, TRIGGER_MODES, SESSION_SOURCES, SESSION_STATUSES } from '@/api/eval'
+import { evalApi, TRIGGER_MODES, SESSION_SOURCES, SESSION_STATUSES, SOURCE_TYPES, type CaseItem } from '@/api/eval'
+import CaseEditor from './CaseEditor.vue'
 import { optionApi } from '@/api/session'
 import { scheduleApi } from '@/api/schedule'
 import { toast } from '@/components/ui/toast'
@@ -22,10 +23,14 @@ const saving = ref(false)
 const next = ref<string[]>([])
 
 const TRIGGER_ICONS: Record<string, any> = { manual: Hand, schedule: CalendarClock, realtime: Zap }
+const SOURCE_ICONS: Record<string, any> = { sessions: History, dataset: FileUp }
+const isDataset = computed(() => f.value.sourceType === 'dataset')
+/** 已有评测结果的任务不能切换数据来源（后端同样会拦） */
+const sourceLocked = computed(() => !!props.task && (props.task.runCount || 0) > 0)
 
 function blank() {
   return {
-    name: '', description: '', agentIds: [] as string[], judgeModelRef: '', replay: false, replayModelRef: '',
+    name: '', description: '', sourceType: 'sessions', cases: [] as CaseItem[], agentIds: [] as string[], judgeModelRef: '', replay: false, replayModelRef: '',
     timeMode: 'all', from: '', to: '', recentHours: 24, sessionIdsText: '', keyword: '', sources: [] as string[], statuses: [] as string[],
     criteria: '', passScore: 60, skipEvaluated: true, triggerMode: 'manual', cron: '0 2 * * *', enabled: true,
   }
@@ -43,7 +48,7 @@ watch(() => props.open, async (v) => {
   if (t) {
     const fl = t.filters || {}
     Object.assign(b, {
-      name: t.name, description: t.description || '', agentIds: [...(t.agentIds || [])], judgeModelRef: t.judgeModelRef,
+      name: t.name, description: t.description || '', sourceType: t.sourceType || 'sessions', agentIds: [...(t.agentIds || [])], judgeModelRef: t.judgeModelRef,
       replay: !!t.replayModelRef, replayModelRef: t.replayModelRef || '',
       timeMode: fl.timeMode || 'all', from: toInput(fl.from), to: toInput(fl.to), recentHours: fl.recentHours || 24,
       sessionIdsText: (fl.sessionIds || []).join('\n'), keyword: fl.keyword || '', sources: fl.sources || [], statuses: fl.statuses || [],
@@ -54,6 +59,7 @@ watch(() => props.open, async (v) => {
     b.agentIds = a[0] ? [a[0].id] : []
     b.judgeModelRef = modelOptions.value[0]?.value || ''
   }
+  if (t && b.sourceType === 'dataset') b.cases = await evalApi.cases(t.id)
   f.value = b
   page.value = 1
   loadCandidates()
@@ -83,7 +89,7 @@ const total = ref(0)
 const page = ref(1)
 const loadingC = ref(false)
 async function loadCandidates() {
-  if (!props.open || !f.value.agentIds?.length) { candidates.value = []; total.value = 0; return }
+  if (!props.open || isDataset.value || !f.value.agentIds?.length) { candidates.value = []; total.value = 0; return }
   loadingC.value = true
   try {
     const r = await evalApi.candidates({ agentIds: f.value.agentIds, filters: filters.value, taskId: props.task?.id, page: page.value, size: 5 })
@@ -92,7 +98,7 @@ async function loadCandidates() {
   } catch { candidates.value = []; total.value = 0 } finally { loadingC.value = false }
 }
 const reload = debounce(() => { page.value = 1; loadCandidates() }, 350)
-watch(() => [f.value.agentIds?.join(','), JSON.stringify(filters.value)], reload)
+watch(() => [f.value.agentIds?.join(','), JSON.stringify(filters.value), f.value.sourceType], reload)
 watch(page, loadCandidates)
 
 // ---------------- cron 预览 ----------------
@@ -113,17 +119,25 @@ async function save() {
   if (!v.name.trim()) return toast.warning('请填写任务名称')
   if (!v.agentIds.length) return toast.warning('请至少选择一个 Agent')
   if (!v.judgeModelRef) return toast.warning('请选择评测模型')
-  if (v.replay && !v.replayModelRef) return toast.warning('请选择重放执行模型')
-  if (v.timeMode === 'range' && !v.from && !v.to) return toast.warning('请选择时间范围')
-  if (v.triggerMode === 'schedule' && !next.value.length) return toast.warning('Cron 表达式无效')
+  const dataset = v.sourceType === 'dataset'
+  if (dataset) {
+    const blankAt = v.cases.findIndex((c: CaseItem) => !(c.input || '').trim())
+    if (blankAt >= 0) return toast.warning(`第 ${blankAt + 1} 条用例的问题还没填`)
+  } else {
+    if (v.replay && !v.replayModelRef) return toast.warning('请选择重放执行模型')
+    if (v.timeMode === 'range' && !v.from && !v.to) return toast.warning('请选择时间范围')
+    if (v.triggerMode === 'schedule' && !next.value.length) return toast.warning('Cron 表达式无效')
+  }
   saving.value = true
   try {
-    const data = {
-      name: v.name.trim(), description: v.description, agentIds: v.agentIds, judgeModelRef: v.judgeModelRef,
-      replayModelRef: v.replay ? v.replayModelRef : null, filters: filters.value, criteria: v.criteria, passScore: v.passScore,
-      skipEvaluated: v.skipEvaluated, triggerMode: v.triggerMode, cron: v.triggerMode === 'schedule' ? v.cron : null,
+    const trigger = dataset ? 'manual' : v.triggerMode
+    const data: any = {
+      name: v.name.trim(), description: v.description, sourceType: v.sourceType, agentIds: v.agentIds, judgeModelRef: v.judgeModelRef,
+      replayModelRef: dataset ? (v.replayModelRef || null) : v.replay ? v.replayModelRef : null, filters: filters.value, criteria: v.criteria, passScore: v.passScore,
+      skipEvaluated: v.skipEvaluated, triggerMode: trigger, cron: trigger === 'schedule' ? v.cron : null,
       timezone: 'Asia/Shanghai', enabled: v.enabled,
     }
+    if (dataset) data.cases = v.cases.map((c: CaseItem) => ({ id: c.id, input: c.input, expected: c.expected, criteria: c.criteria, source: c.source }))
     const r: any = props.task ? await evalApi.update(props.task.id, data) : await evalApi.create(data)
     toast.success('已保存')
     emit('saved', r.id)
@@ -135,7 +149,7 @@ async function save() {
 </script>
 
 <template>
-  <Modal :open="open" :title="task ? '编辑评测任务' : '新建评测任务'" subtitle="选择 Agent 与执行记录，由评测模型逐个会话打分并给出修改意见，结果按会话 ID 落表。" width="860px" @close="emit('close')">
+  <Modal :open="open" :title="task ? '编辑评测任务' : '新建评测任务'" :subtitle="isDataset ? '上传文档解析成评测用例，逐条调用 Agent 执行，再由评测模型对照参考答案打分并给出修改意见。' : '选择 Agent 与执行记录，由评测模型逐个会话打分并给出修改意见，结果按会话 ID 落表。'" width="860px" @close="emit('close')">
     <fieldset class="fieldset">
       <legend>基本信息</legend>
       <div class="form-row">
@@ -154,6 +168,17 @@ async function save() {
     </fieldset>
 
     <fieldset class="fieldset">
+      <legend>评测数据</legend>
+      <div class="modes two">
+        <button v-for="m in SOURCE_TYPES" :key="m.value" type="button" class="mode" :class="{ on: f.sourceType === m.value }" :disabled="sourceLocked && f.sourceType !== m.value" @click="f.sourceType = m.value">
+          <component :is="SOURCE_ICONS[m.value]" />
+          <div><div class="bold">{{ m.label }}</div><div class="tiny muted">{{ m.desc }}</div></div>
+        </button>
+      </div>
+      <div v-if="sourceLocked" class="hint" style="margin: -6px 0 12px">这个任务已经有评测结果，不能切换数据来源；要换请新建任务</div>
+    </fieldset>
+
+    <fieldset class="fieldset">
       <legend>模型</legend>
       <div class="form-row">
         <div class="field">
@@ -161,7 +186,12 @@ async function save() {
           <Select v-model="f.judgeModelRef" :options="modelOptions" searchable placeholder="选择 Provider 下的模型" />
           <div class="hint">负责阅读执行轨迹、打分并给出修改意见，建议选择能力更强的模型</div>
         </div>
-        <div class="field">
+        <div v-if="isDataset" class="field">
+          <label>Agent 执行模型</label>
+          <Select v-model="f.replayModelRef" :options="[{ label: '用 Agent 自己配置的模型', value: '' }, ...modelOptions]" searchable />
+          <div class="hint">每条用例都会新建一个会话调用 Agent；可临时换成别的模型，对比不同模型在同一批用例上的表现</div>
+        </div>
+        <div v-else class="field">
           <label>评测方式</label>
           <div class="segmented block">
             <button :class="{ active: !f.replay }" @click="f.replay = false">直接评测原会话日志</button>
@@ -170,10 +200,15 @@ async function save() {
           <div class="hint">{{ f.replay ? '用下方模型把原会话的用户输入重新执行一遍，生成新会话后再评测，用于对比不同模型效果' : '读取原会话的用户输入、工具调用、模型输出等完整日志进行评测' }}</div>
         </div>
       </div>
-      <div v-if="f.replay" class="field" style="max-width: 50%"><label>重放执行模型 <span class="req">*</span></label><Select v-model="f.replayModelRef" :options="modelOptions" searchable placeholder="选择执行模型" /></div>
+      <div v-if="f.replay && !isDataset" class="field" style="max-width: 50%"><label>重放执行模型 <span class="req">*</span></label><Select v-model="f.replayModelRef" :options="modelOptions" searchable placeholder="选择执行模型" /></div>
     </fieldset>
 
-    <fieldset class="fieldset">
+    <fieldset v-if="isDataset" class="fieldset">
+      <legend>评测用例</legend>
+      <CaseEditor v-model="f.cases" :model-options="modelOptions" :default-model="f.judgeModelRef" />
+    </fieldset>
+
+    <fieldset v-else class="fieldset">
       <legend>执行记录</legend>
       <div class="field">
         <label>时间（会话最后活动时间）</label>
@@ -232,7 +267,8 @@ async function save() {
       <legend>评分规则</legend>
       <div class="form-row">
         <div class="field"><label>及格分（0-100）</label><input v-model.number="f.passScore" type="number" min="0" max="100" class="input" /></div>
-        <div class="field"><label>重复评测</label><div class="en-box"><Switch v-model="f.skipEvaluated" label="跳过本任务已评测且之后没有新消息的会话" /></div></div>
+        <div v-if="!isDataset" class="field"><label>重复评测</label><div class="en-box"><Switch v-model="f.skipEvaluated" label="跳过本任务已评测且之后没有新消息的会话" /></div></div>
+        <div v-else class="field"><label>参考答案</label><div class="en-box hint">每条用例的参考答案和评分要点会一起交给评测模型，作为准确性的主要依据</div></div>
       </div>
       <div class="field">
         <label>自定义评测标准</label>
@@ -241,7 +277,12 @@ async function save() {
       </div>
     </fieldset>
 
-    <fieldset class="fieldset">
+    <fieldset v-if="isDataset" class="fieldset">
+      <legend>触发方式</legend>
+      <div class="notice notice-info" style="margin-bottom: 14px"><Hand />用例评测只支持手动执行：保存后在任务详情点「立即执行」，每条用例 × 每个 Agent 各新建一个会话执行（来源记为「评测」），执行完逐条打分。</div>
+    </fieldset>
+
+    <fieldset v-else class="fieldset">
       <legend>触发方式</legend>
       <div class="modes">
         <button v-for="m in TRIGGER_MODES" :key="m.value" class="mode" :class="{ on: f.triggerMode === m.value }" @click="f.triggerMode = m.value">
@@ -290,6 +331,8 @@ async function save() {
 .preview-head svg { width: 14px; height: 14px; color: var(--text-3); }
 .preview .table td { padding: 8px 12px; }
 .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.modes.two { grid-template-columns: repeat(2, 1fr); }
+.mode:disabled { opacity: .5; cursor: not-allowed; }
 .mode { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); cursor: pointer; color: var(--text); }
 .mode svg { width: 18px; height: 18px; color: var(--text-3); flex-shrink: 0; margin-top: 1px; }
 .mode.on { border-color: var(--primary); background: var(--primary-soft); }

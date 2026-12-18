@@ -5,6 +5,7 @@ import com.cloudai.entity.*;
 import com.cloudai.entity.AgentLinks.AgentFavorite;
 import com.cloudai.entity.AgentLinks.AgentGrant;
 import com.cloudai.entity.EvalEntities.EvalAnnotation;
+import com.cloudai.entity.EvalEntities.EvalCase;
 import com.cloudai.entity.EvalEntities.EvalResult;
 import com.cloudai.entity.EvalEntities.EvalRun;
 import com.cloudai.entity.EvalEntities.EvalTask;
@@ -57,6 +58,7 @@ public final class Mappers {
     @Mapper public interface EvalRunMapper extends BaseMapper<EvalRun> {}
     @Mapper public interface EvalResultMapper extends BaseMapper<EvalResult> {}
     @Mapper public interface EvalAnnotationMapper extends BaseMapper<EvalAnnotation> {}
+    @Mapper public interface EvalCaseMapper extends BaseMapper<EvalCase> {}
 
     @Mapper public interface RsiTaskMapper extends BaseMapper<RsiTask> {}
     @Mapper public interface RsiRunMapper extends BaseMapper<RsiRun> {}

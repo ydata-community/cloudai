@@ -41,6 +41,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.8.22 /uv /usr/local/bin/uv
 # The Milvus 2.4 SDK still imports pkg_resources.
 RUN uv pip install --system --no-cache --index-url "$PIP_INDEX_URL" -r requirements.txt \
     'pymilvus>=2.4.4,<2.5' 'setuptools>=77.0.3,<81'
+# 评测用例的文档解析依赖单独一层：放在大依赖之后，改动时前面的层都能复用缓存
+COPY executor/requirements-docs.txt ./requirements-docs.txt
+RUN uv pip install --system --no-cache --index-url "$PIP_INDEX_URL" -r requirements-docs.txt
 COPY executor/app ./app
 EXPOSE 8590
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8590"]

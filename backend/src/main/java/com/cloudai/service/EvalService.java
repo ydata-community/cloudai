@@ -7,12 +7,14 @@ import com.cloudai.common.Json;
 import com.cloudai.config.AppProperties;
 import com.cloudai.entity.Agent;
 import com.cloudai.entity.ChatSession;
+import com.cloudai.entity.EvalEntities.EvalCase;
 import com.cloudai.entity.EvalEntities.EvalResult;
 import com.cloudai.entity.EvalEntities.EvalRun;
 import com.cloudai.entity.EvalEntities.EvalTask;
 import com.cloudai.entity.SessionEvent;
 import com.cloudai.mapper.Mappers.AgentMapper;
 import com.cloudai.mapper.Mappers.ChatSessionMapper;
+import com.cloudai.mapper.Mappers.EvalCaseMapper;
 import com.cloudai.mapper.Mappers.EvalResultMapper;
 import com.cloudai.mapper.Mappers.EvalRunMapper;
 import com.cloudai.mapper.Mappers.EvalTaskMapper;
@@ -39,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -57,7 +60,9 @@ public class EvalService {
     public static final String EVAL_SOURCE = "eval";
     /** 可评测的会话状态（idle 没有消息、running 尚未结束） */
     public static final List<String> FINISHED = List.of("completed", "failed", "stopped");
-    private static final int MAX_SESSIONS_PER_RUN = 500;
+    public static final int MAX_SESSIONS_PER_RUN = 500;
+    /** 评测数据来源：Agent 执行记录 / 评测用例 */
+    public static final String SOURCE_SESSIONS = "sessions", SOURCE_DATASET = "dataset";
     private static final int MAX_REPLAY_INPUTS = 20;
     private static final int TRANSCRIPT_LIMIT = 60_000;
 
@@ -72,6 +77,7 @@ public class EvalService {
     private final EvalTaskMapper taskMapper;
     private final EvalRunMapper runMapper;
     private final EvalResultMapper resultMapper;
+    private final EvalCaseMapper caseMapper;
     private final ChatSessionMapper sessionMapper;
     private final SessionEventMapper eventMapper;
     private final AgentMapper agentMapper;
@@ -174,6 +180,7 @@ public class EvalService {
      * @param sessionIds 指定会话（实时模式）；为 null 时按任务筛选条件取会话
      */
     public EvalRun start(EvalTask t, String trigger, Long userId, List<String> sessionIds) {
+        if (isDataset(t)) return startCases(t, trigger, userId, null);
         if (!inFlight.add(t.getId())) throw new BizException("该评测任务正在执行中，请等待完成");
         try {
             List<ChatSession> sessions;
@@ -241,6 +248,91 @@ public class EvalService {
         }
     }
 
+    public static boolean isDataset(EvalTask t) {
+        return SOURCE_DATASET.equals(t.getSourceType());
+    }
+
+    /**
+     * 用例评测：每条用例 × 每个 Agent 各新建一个会话（source=eval），把用例问题发给 Agent，执行完再按参考答案评测。
+     * @param caseIds 只跑这些用例；为 null 时跑任务的全部用例
+     */
+    public EvalRun startCases(EvalTask t, String trigger, Long userId, List<Long> caseIds) {
+        if (!inFlight.add(t.getId())) throw new BizException("该评测任务正在执行中，请等待完成");
+        try {
+            var w = new LambdaQueryWrapper<EvalCase>().eq(EvalCase::getTaskId, t.getId()).orderByAsc(EvalCase::getSeq).orderByAsc(EvalCase::getId);
+            if (caseIds != null && !caseIds.isEmpty()) w.in(EvalCase::getId, caseIds);
+            List<EvalCase> cases = caseMapper.selectList(w);
+            BizException.check(!cases.isEmpty(), "还没有评测用例，请先点「编辑」上传文档或添加用例");
+            List<Agent> agents = new ArrayList<>();
+            for (String aid : texts(t.getAgentIds())) {
+                Agent a = agentMapper.selectById(aid);
+                if (a != null && t.getSpaceId().equals(a.getSpaceId())) agents.add(a);
+            }
+            BizException.check(!agents.isEmpty(), "任务里的 Agent 都已删除，请编辑任务重新选择");
+            BizException.check((long) cases.size() * agents.size() <= MAX_SESSIONS_PER_RUN,
+                    "用例数 × Agent 数超过 " + MAX_SESSIONS_PER_RUN + "，请减少用例或 Agent");
+
+            EvalRun run = new EvalRun();
+            run.setTaskId(t.getId());
+            run.setSpaceId(t.getSpaceId());
+            run.setTriggerType(trigger);
+            run.setStatus("running");
+            run.setTotal(cases.size() * agents.size());
+            run.setDone(0);
+            run.setFailed(0);
+            run.setPassCount(0);
+            run.setCreatorId(userId);
+            run.setStartedAt(LocalDateTime.now());
+            runMapper.insert(run);
+
+            List<EvalResult> items = new ArrayList<>();
+            for (Agent a : agents) {
+                for (EvalCase c : cases) {
+                    EvalResult r = new EvalResult();
+                    r.setSpaceId(t.getSpaceId());
+                    r.setTaskId(t.getId());
+                    r.setRunId(run.getId());
+                    r.setSessionId(""); // 执行时新建会话后回填
+                    r.setAgentId(a.getId());
+                    r.setAgentVersion(a.getVersion());
+                    r.setSessionTitle(caseTitle(c));
+                    r.setSessionModelRef(t.getReplayModelRef() == null || t.getReplayModelRef().isBlank() ? a.getModelRef() : t.getReplayModelRef());
+                    r.setJudgeModelRef(t.getJudgeModelRef());
+                    r.setCaseId(c.getId());
+                    r.setCaseData(caseSnapshot(c));
+                    r.setStatus("pending");
+                    r.setJudgeInputTokens(0);
+                    r.setJudgeOutputTokens(0);
+                    r.setDurationMs(0L);
+                    resultMapper.insert(r);
+                    items.add(r);
+                }
+            }
+            t.setLastStatus("running");
+            t.setLastRunAt(LocalDateTime.now());
+            taskMapper.update(null, new LambdaUpdateWrapper<EvalTask>().eq(EvalTask::getId, t.getId())
+                    .set(EvalTask::getLastStatus, "running").set(EvalTask::getLastRunAt, t.getLastRunAt()));
+            runPool.submit(() -> execute(t, run, items));
+            return run;
+        } catch (RuntimeException e) {
+            inFlight.remove(t.getId());
+            throw e;
+        }
+    }
+
+    public static String caseTitle(EvalCase c) {
+        String first = c.getInput() == null ? "" : c.getInput().strip().split("\\R", 2)[0];
+        return "#" + c.getSeq() + " " + RunService.truncate(first, 110);
+    }
+
+    public static ObjectNode caseSnapshot(EvalCase c) {
+        ObjectNode o = Json.obj().put("seq", c.getSeq()).put("input", c.getInput());
+        o.put("expected", c.getExpected());
+        o.put("criteria", c.getCriteria());
+        o.put("source", c.getSource());
+        return o;
+    }
+
     public void stop(EvalRun run) {
         if ("running".equals(run.getStatus())) stopping.add(run.getId());
     }
@@ -305,6 +397,25 @@ public class EvalService {
         BizException.check(!"running".equals(r.getStatus()) && !"pending".equals(r.getStatus()), "该结果正在评测中");
         EvalTask t = taskMapper.selectById(r.getTaskId());
         if (t == null) throw BizException.notFound("评测任务");
+        if (r.getCaseId() != null) {
+            // 用例评测：按用例当前内容（已删除则用快照）重新调用 Agent 执行并评测
+            EvalCase c = caseMapper.selectById(r.getCaseId());
+            if (c != null) {
+                r.setCaseData(caseSnapshot(c));
+                r.setSessionTitle(caseTitle(c));
+            }
+            r.setStatus("pending");
+            r.setJudgeModelRef(t.getJudgeModelRef());
+            r.setError(null);
+            resultMapper.updateById(r);
+            resultMapper.update(null, new LambdaUpdateWrapper<EvalResult>().eq(EvalResult::getId, r.getId()).set(EvalResult::getError, null));
+            itemPool.submit(() -> {
+                evaluate(t, r);
+                EvalRun run = runMapper.selectById(r.getRunId());
+                if (run != null && !"running".equals(run.getStatus())) finish(run, null);
+            });
+            return;
+        }
         ChatSession s = sessionMapper.selectById(r.getSessionId());
         if (s == null) throw BizException.notFound("会话");
         r.setStatus("pending");
@@ -325,27 +436,46 @@ public class EvalService {
         r.setStatus("running");
         resultMapper.update(null, new LambdaUpdateWrapper<EvalResult>().eq(EvalResult::getId, r.getId()).set(EvalResult::getStatus, "running"));
         try {
-            ChatSession s = sessionMapper.selectById(r.getSessionId());
-            if (s == null) throw new BizException("会话已删除");
-            Agent agent = agentMapper.selectById(s.getAgentId());
-            if (agent == null) throw new BizException("Agent 已删除");
+            Agent agent;
+            ChatSession ts;
+            List<SessionEvent> events;
+            String extra = null;
+            boolean caseMode = r.getCaseId() != null;
+            if (caseMode) {
+                agent = agentMapper.selectById(r.getAgentId());
+                if (agent == null || !t.getSpaceId().equals(agent.getSpaceId())) throw new BizException("Agent 已删除");
+                RunService.RunResult rr = runCase(t, r, agent);
+                ts = sessionMapper.selectById(r.getSessionId());
+                events = eventMapper.selectList(new LambdaQueryWrapper<SessionEvent>()
+                        .eq(SessionEvent::getSessionId, r.getSessionId()).orderByAsc(SessionEvent::getSeq));
+                // Agent 一句回复都没有（模型不可用、执行报错）时不送评测模型，直接记为失败并给出原因
+                if (!"success".equals(rr.status()) && events.stream().noneMatch(e -> "agent".equals(e.getType()))) {
+                    throw new BizException("Agent 执行失败：" + Objects.requireNonNullElse(rr.error(), rr.status()));
+                }
+                extra = caseSection(r.getCaseData());
+            } else {
+                ChatSession s = sessionMapper.selectById(r.getSessionId());
+                if (s == null) throw new BizException("会话已删除");
+                agent = agentMapper.selectById(s.getAgentId());
+                if (agent == null) throw new BizException("Agent 已删除");
 
-            String target = s.getId();
-            String reference = null;
-            if (t.getReplayModelRef() != null && !t.getReplayModelRef().isBlank()) {
-                ChatSession rs = replay(t, s, agent);
-                r.setReplaySessionId(rs.getId());
-                resultMapper.update(null, new LambdaUpdateWrapper<EvalResult>().eq(EvalResult::getId, r.getId())
-                        .set(EvalResult::getReplaySessionId, rs.getId()));
-                target = rs.getId();
-                reference = finalReplies(s.getId());
+                String target = s.getId();
+                if (t.getReplayModelRef() != null && !t.getReplayModelRef().isBlank()) {
+                    ChatSession rs = replay(t, s, agent);
+                    r.setReplaySessionId(rs.getId());
+                    resultMapper.update(null, new LambdaUpdateWrapper<EvalResult>().eq(EvalResult::getId, r.getId())
+                            .set(EvalResult::getReplaySessionId, rs.getId()));
+                    target = rs.getId();
+                    extra = "\n# 原会话内容（参考）\n以上轨迹是用另一模型重新执行同样用户输入得到的结果。以下是原会话的问答，供对比参考，评分对象是上面的重放轨迹：\n"
+                            + finalReplies(s.getId()) + "\n";
+                }
+
+                events = eventMapper.selectList(new LambdaQueryWrapper<SessionEvent>()
+                        .eq(SessionEvent::getSessionId, target).orderByAsc(SessionEvent::getSeq));
+                ts = target.equals(s.getId()) ? s : sessionMapper.selectById(target);
             }
-
-            List<SessionEvent> events = eventMapper.selectList(new LambdaQueryWrapper<SessionEvent>()
-                    .eq(SessionEvent::getSessionId, target).orderByAsc(SessionEvent::getSeq));
             BizException.check(events.stream().anyMatch(e -> "input".equals(e.getType())), "会话没有用户输入，无法评测");
-            ChatSession ts = target.equals(s.getId()) ? s : sessionMapper.selectById(target);
-            JsonNode judged = judge(t, agent, ts, events, reference);
+            JsonNode judged = judge(t, agent, ts, events, extra, caseMode);
 
             ArrayNode dims = Json.arr();
             Map<String, JsonNode> byKey = new HashMap<>();
@@ -415,6 +545,37 @@ public class EvalService {
         return ns;
     }
 
+    /** 用例评测：新建会话把用例问题发给 Agent，等这一轮执行结束（最长 15 分钟） */
+    private RunService.RunResult runCase(EvalTask t, EvalResult r, Agent agent) {
+        String input = r.getCaseData() == null ? "" : r.getCaseData().path("input").asText("");
+        BizException.check(!input.isBlank(), "用例的问题是空的");
+        ChatSession ns = runService.createSession(agent, new RunService.SessionOptions(
+                "[评测用例] " + RunService.truncate(r.getSessionTitle(), 100), EVAL_SOURCE, "eval:" + t.getId() + ":case:" + r.getCaseId(),
+                t.getCreatorId(), t.getReplayModelRef(), null, null));
+        r.setSessionId(ns.getId());
+        r.setSessionModelRef(ns.getModelRef());
+        r.setAgentVersion(ns.getAgentVersion());
+        resultMapper.update(null, new LambdaUpdateWrapper<EvalResult>().eq(EvalResult::getId, r.getId())
+                .set(EvalResult::getSessionId, ns.getId()).set(EvalResult::getSessionModelRef, ns.getModelRef())
+                .set(EvalResult::getAgentVersion, ns.getAgentVersion()));
+        RunService.RunResult rr = runService.sendAndWait(ns, input, EVAL_SOURCE, t.getCreatorId(), Duration.ofMinutes(15));
+        ChatSession after = sessionMapper.selectById(ns.getId());
+        if (after != null) r.setSessionLastEventAt(after.getLastEventAt());
+        return rr;
+    }
+
+    private static String caseSection(JsonNode c) {
+        StringBuilder sb = new StringBuilder("\n# 评测用例\n");
+        sb.append("用例编号：#").append(c.path("seq").asText(""));
+        if (!c.path("source").asText("").isBlank()) sb.append("（来源：").append(c.path("source").asText()).append("）");
+        sb.append("\n## 问题（已作为用户输入发给 Agent）\n").append(RunService.truncate(c.path("input").asText(""), 4000)).append("\n");
+        String exp = c.path("expected").asText("");
+        sb.append("## 参考答案\n").append(exp.isBlank() ? "（未提供，按 Agent 设定和常识判断）" : RunService.truncate(exp, 8000)).append("\n");
+        String cri = c.path("criteria").asText("");
+        if (!cri.isBlank()) sb.append("## 这条用例的评分要点\n").append(RunService.truncate(cri, 3000)).append("\n");
+        return sb.toString();
+    }
+
     private String finalReplies(String sessionId) {
         List<SessionEvent> evs = eventMapper.selectList(new LambdaQueryWrapper<SessionEvent>()
                 .eq(SessionEvent::getSessionId, sessionId).in(SessionEvent::getType, "input", "agent").orderByAsc(SessionEvent::getSeq));
@@ -427,7 +588,7 @@ public class EvalService {
 
     // ------------------------------------------------------------------ 评测模型
 
-    private JsonNode judge(EvalTask t, Agent agent, ChatSession s, List<SessionEvent> events, String reference) {
+    private JsonNode judge(EvalTask t, Agent agent, ChatSession s, List<SessionEvent> events, String extra, boolean caseMode) {
         JsonNode cfg = resolver.config(agent, s.getAgentVersion());
         StringBuilder sys = new StringBuilder("""
                 你是严格、客观的 AI Agent 质量评测专家。你会收到一个 Agent 的设定（系统提示词）以及一次完整会话的执行轨迹\
@@ -439,6 +600,12 @@ public class EvalService {
                 评分要求：90+ 优秀，可直接交付；75-89 良好，有小瑕疵；60-74 及格，有明显问题；60 以下不合格。必须基于轨迹中的证据打分，不要臆测。
                 修改意见（suggestions）必须具体指向回复内容本身：哪里说错/缺了什么/应该怎么改，避免空泛建议。
                 """);
+        if (caseMode) {
+            sys.append("\n本次评测的是一条预先设计的评测用例（用户上传的评测集），轨迹后面附有用例的问题、参考答案和评分要点：\n")
+                    .append("- 准确性（accuracy）和任务完成度（task_completion）以参考答案为主要依据：意思一致即可，不要求逐字相同；参考答案里的关键信息缺失或说错要扣分。\n")
+                    .append("- 用例自带评分要点时必须逐条核对，没满足的写进 issues。\n")
+                    .append("- 参考答案未提供时，按 Agent 设定和常识判断。\n");
+        }
         if (t.getCriteria() != null && !t.getCriteria().isBlank()) {
             sys.append("\n本任务额外的评测标准（必须纳入评分）：\n").append(t.getCriteria().trim()).append("\n");
         }
@@ -460,10 +627,7 @@ public class EvalService {
         u.append("# 会话信息\n会话 ID：").append(s.getId()).append("\n执行模型：").append(s.getModelRef())
                 .append("\n会话状态：").append(s.getStatus()).append("\n\n");
         u.append("# 执行轨迹\n").append(transcript(events)).append("\n");
-        if (reference != null) {
-            u.append("\n# 原会话内容（参考）\n以上轨迹是用另一模型重新执行同样用户输入得到的结果。以下是原会话的问答，供对比参考，评分对象是上面的重放轨迹：\n")
-                    .append(reference).append("\n");
-        }
+        if (extra != null) u.append(extra);
 
         int maxTokens = 8192;
         try {

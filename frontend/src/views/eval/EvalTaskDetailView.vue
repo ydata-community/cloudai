@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Play, Pause, Zap, Pencil, RefreshCw, Loader2, Square, ClipboardCheck, Repeat, ExternalLink } from 'lucide-vue-next'
-import { evalApi, RUN_STATUS, RESULT_STATUS, TRIGGER_LABEL, LABEL_MAP, SESSION_SOURCES, SESSION_STATUSES } from '@/api/eval'
+import { ArrowLeft, Play, Pause, Zap, Pencil, RefreshCw, Loader2, Square, ClipboardCheck, Repeat, ExternalLink, ListChecks } from 'lucide-vue-next'
+import { evalApi, RUN_STATUS, RESULT_STATUS, TRIGGER_LABEL, LABEL_MAP, SESSION_SOURCES, SESSION_STATUSES, type CaseItem } from '@/api/eval'
 import { useAuth } from '@/stores/auth'
 import Select from '@/components/ui/Select.vue'
 import SearchInput from '@/components/ui/SearchInput.vue'
@@ -11,7 +11,7 @@ import Empty from '@/components/ui/Empty.vue'
 import EvalTaskModal from '@/components/eval/EvalTaskModal.vue'
 import ReviewDrawer from '@/components/eval/ReviewDrawer.vue'
 import ScoreBadge from '@/components/eval/ScoreBadge.vue'
-import { toast } from '@/components/ui/toast'
+import { confirm, toast } from '@/components/ui/toast'
 import { debounce, duration, fmtTime, shortId } from '@/utils/format'
 
 const route = useRoute()
@@ -21,11 +21,26 @@ const canEdit = computed(() => auth.can('eval:edit'))
 const id = computed(() => Number(route.params.id))
 
 const task = ref<any>(null)
-const tab = ref<'results' | 'runs'>('results')
+const tab = ref<'results' | 'runs' | 'cases'>('results')
+const isDataset = computed(() => task.value?.sourceType === 'dataset')
 
+let casesLoadedFor = 0
 async function loadTask() {
   task.value = await evalApi.get(id.value)
+  // 执行中每 4 秒刷新一次任务，用例只在首次和编辑保存后重新拉取
+  if (isDataset.value && casesLoadedFor !== id.value) { casesLoadedFor = id.value; loadCases() }
 }
+
+// ---------------- 评测用例 ----------------
+const cases = ref<CaseItem[]>([])
+const caseQ = ref('')
+async function loadCases() {
+  cases.value = await evalApi.cases(id.value)
+}
+const shownCases = computed(() => {
+  const k = caseQ.value.trim().toLowerCase()
+  return k ? cases.value.filter((c) => `${c.input} ${c.expected || ''} ${c.source || ''}`.toLowerCase().includes(k)) : cases.value
+})
 
 // ---------------- 评测结果 ----------------
 const results = ref<any[]>([])
@@ -78,8 +93,20 @@ watch(busy, (b) => { clearInterval(timer); if (b) timer = setInterval(loadAll, 4
 onUnmounted(() => clearInterval(timer))
 
 async function run() {
+  if (isDataset.value) {
+    const n = task.value.caseCount || 0
+    if (!n) return toast.warning('还没有评测用例，请先点「编辑」上传文档或添加用例')
+    const agentsN = task.value.agents?.length || 1
+    const ok = await confirm({
+      title: '执行用例评测',
+      message: `将对 ${n} 条用例${agentsN > 1 ? ` × ${agentsN} 个 Agent` : ''}逐条新建会话调用 Agent，执行完由评测模型打分，共 ${n * agentsN} 次执行，会消耗模型额度。`,
+      okText: '开始执行',
+    })
+    if (!ok) return
+  }
   const r = await evalApi.run(id.value)
-  toast.success(r.total ? `已开始评测 ${r.total} 条执行记录` : '没有需要评测的执行记录（可能都已评测过）')
+  if (isDataset.value) toast.success(`已开始执行 ${r.total} 条用例`)
+  else toast.success(r.total ? `已开始评测 ${r.total} 条执行记录` : '没有需要评测的执行记录（可能都已评测过）')
   runFilter.value = ''
   loadAll()
 }
@@ -143,7 +170,8 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
       </div>
 
       <div class="stats">
-        <div class="card st"><div class="st-k">评测会话</div><div class="st-v">{{ task.sessionCount }}</div></div>
+        <div v-if="isDataset" class="card st"><div class="st-k">评测用例</div><div class="st-v">{{ task.caseCount }}<span v-if="task.agents.length > 1" class="unit"> × {{ task.agents.length }} 个 Agent</span></div></div>
+        <div v-else class="card st"><div class="st-k">评测会话</div><div class="st-v">{{ task.sessionCount }}</div></div>
         <div class="card st"><div class="st-k">平均分</div><div class="st-v"><ScoreBadge :score="task.avgScore" size="lg" /></div></div>
         <div class="card st"><div class="st-k">通过率（≥{{ task.passScore }} 分）</div><div class="st-v">{{ task.passRate == null ? '—' : task.passRate + '%' }}</div></div>
         <div class="card st"><div class="st-k">已人工标注</div><div class="st-v">{{ task.annotatedCount }}<span class="unit"> / {{ task.sessionCount }}</span></div></div>
@@ -153,8 +181,14 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
       <div class="card cfg">
         <div><span class="k">Agent</span>{{ task.agents.map((a: any) => a.name).join('、') }}</div>
         <div><span class="k">评测模型</span><span class="mono">{{ task.judgeModelRef }}</span></div>
-        <div><span class="k">评测方式</span><template v-if="task.replayModelRef"><Repeat class="ico" />用 <span class="mono">{{ task.replayModelRef }}</span> 重放后评测</template><template v-else>直接评测原会话日志</template></div>
-        <div><span class="k">执行记录</span>{{ filterText }}{{ task.skipEvaluated ? ' · 跳过已评测' : '' }}</div>
+        <template v-if="isDataset">
+          <div><span class="k">评测方式</span><ListChecks class="ico" />评测用例 {{ task.caseCount }} 条，逐条调用 Agent 执行后对照参考答案打分</div>
+          <div><span class="k">执行模型</span><span v-if="task.replayModelRef" class="mono">{{ task.replayModelRef }}</span><template v-else>Agent 自己配置的模型</template></div>
+        </template>
+        <template v-else>
+          <div><span class="k">评测方式</span><template v-if="task.replayModelRef"><Repeat class="ico" />用 <span class="mono">{{ task.replayModelRef }}</span> 重放后评测</template><template v-else>直接评测原会话日志</template></div>
+          <div><span class="k">执行记录</span>{{ filterText }}{{ task.skipEvaluated ? ' · 跳过已评测' : '' }}</div>
+        </template>
         <div v-if="task.triggerMode === 'schedule'"><span class="k">周期</span><span class="mono">{{ task.cron }}</span><template v-if="task.enabled"> · 下次 {{ fmtTime(task.nextFireAt) }}</template></div>
         <div v-if="task.triggerMode === 'realtime'"><span class="k">实时</span>{{ task.enabled ? `自 ${fmtTime(task.realtimeSince)} 起，新会话执行完成后自动评测` : '已暂停' }}</div>
         <div v-if="task.criteria" class="full"><span class="k">评测标准</span><span class="pre">{{ task.criteria }}</span></div>
@@ -163,11 +197,12 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
       <div class="tabs" style="margin: 18px 0 12px">
         <button :class="{ active: tab === 'results' }" @click="tab = 'results'">评测结果 <span class="count">{{ rTotal }}</span></button>
         <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">执行批次 <span class="count">{{ runTotal }}</span></button>
+        <button v-if="isDataset" :class="{ active: tab === 'cases' }" @click="tab = 'cases'">评测用例 <span class="count">{{ cases.length }}</span></button>
       </div>
 
       <template v-if="tab === 'results'">
         <div class="row" style="margin-bottom: 12px; gap: 8px; flex-wrap: wrap">
-          <SearchInput v-model="q" placeholder="会话 ID 或标题" width="240px" />
+          <SearchInput v-model="q" :placeholder="isDataset ? '用例内容或会话 ID' : '会话 ID 或标题'" width="240px" />
           <Select v-model="scoreFilter" :options="SCORE_FILTERS" style="width: 130px" />
           <Select v-model="statusFilter" :options="[{ label: '全部状态', value: '' }, ...Object.entries(RESULT_STATUS).map(([k, v]) => ({ label: v.label, value: k }))]" style="width: 120px" />
           <Select v-model="annotated" :options="[{ label: '全部标注', value: '' }, { label: '已人工标注', value: 'yes' }, { label: '未人工标注', value: 'no' }]" style="width: 130px" />
@@ -175,12 +210,13 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
         </div>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>会话</th><th>Agent / 执行模型</th><th>模型评分</th><th>评测结论</th><th>人工</th><th>评测时间</th><th class="actions">操作</th></tr></thead>
+            <thead><tr><th>{{ isDataset ? '用例' : '会话' }}</th><th>Agent / 执行模型</th><th>模型评分</th><th>评测结论</th><th>人工</th><th>评测时间</th><th class="actions">操作</th></tr></thead>
             <tbody>
               <tr v-for="(r, i) in results" :key="r.id" class="clickable" @click="open(i)">
                 <td>
                   <div class="cell-main ellipsis" style="max-width: 240px">{{ r.sessionTitle }}</div>
-                  <div class="cell-sub">{{ shortId(r.sessionId) }}<template v-if="r.replaySessionId"> → 重放 {{ shortId(r.replaySessionId) }}</template></div>
+                  <div v-if="r.caseId" class="cell-sub">{{ r.sessionId ? `会话 ${shortId(r.sessionId)}` : r.status === 'pending' ? '等待执行' : '未生成会话' }}</div>
+                  <div v-else class="cell-sub">{{ shortId(r.sessionId) }}<template v-if="r.replaySessionId"> → 重放 {{ shortId(r.replaySessionId) }}</template></div>
                 </td>
                 <td><div class="small">{{ r.agentName }} <span class="muted">v{{ r.agentVersion }}</span></div><div class="tiny muted mono">{{ r.sessionModelRef }}</div></td>
                 <td>
@@ -201,14 +237,36 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
                 <td class="tiny muted">{{ fmtTime(r.finishedAt || r.createdAt) }}<div v-if="r.durationMs">{{ duration(r.durationMs) }}</div></td>
                 <td class="actions" @click.stop>
                   <button class="btn btn-sm" @click="open(i)">{{ auth.can('eval:annotate') && r.status === 'success' ? '详情 / 打标' : '详情' }}</button>
-                  <button class="icon-btn" title="打开会话" @click="router.push(`/sessions/${r.sessionId}`)"><ExternalLink /></button>
+                  <button class="icon-btn" title="打开会话" :disabled="!r.sessionId" @click="router.push(`/sessions/${r.sessionId}`)"><ExternalLink /></button>
                 </td>
               </tr>
             </tbody>
           </table>
-          <Empty v-if="!results.length" :icon="ClipboardCheck" title="暂无评测结果" :desc="canEdit ? '点击右上角「立即执行」开始评测' : ''" />
+          <Empty v-if="!results.length" :icon="ClipboardCheck" title="暂无评测结果" :desc="canEdit ? (isDataset && !task.caseCount ? '先点「编辑」上传文档或添加用例，再点「立即执行」' : '点击右上角「立即执行」开始评测') : ''" />
         </div>
         <Pagination v-if="rTotal > 20" v-model:page="rPage" :size="20" :total="rTotal" />
+      </template>
+
+      <template v-else-if="tab === 'cases'">
+        <div class="row" style="margin-bottom: 12px; gap: 8px">
+          <SearchInput v-model="caseQ" placeholder="搜索问题、参考答案或来源" width="260px" />
+          <span class="muted small">用例在「编辑」里上传文档或修改</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th style="width: 56px">#</th><th>问题 / 指令</th><th>参考答案</th><th>评分要点</th><th>来源</th></tr></thead>
+            <tbody>
+              <tr v-for="c in shownCases" :key="c.id">
+                <td class="mono small muted">{{ c.seq }}</td>
+                <td class="small" style="min-width: 200px"><div class="clamp-3 pre" style="max-width: 360px">{{ c.input }}</div></td>
+                <td class="small"><div class="clamp-3 pre" :class="{ muted: !c.expected }" style="max-width: 320px">{{ c.expected || '—' }}</div></td>
+                <td class="small"><div class="clamp-3 pre" :class="{ muted: !c.criteria }" style="max-width: 220px">{{ c.criteria || '—' }}</div></td>
+                <td class="tiny muted"><div class="ellipsis" style="max-width: 160px" :title="c.source || ''">{{ c.source || '—' }}</div></td>
+              </tr>
+            </tbody>
+          </table>
+          <Empty v-if="!shownCases.length" :icon="ListChecks" :title="cases.length ? '没有匹配的用例' : '还没有评测用例'" :desc="cases.length ? '' : '点右上角「编辑」上传 Excel、PDF、Word 等文档解析成用例'" compact />
+        </div>
       </template>
 
       <template v-else>
@@ -237,7 +295,7 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
       </template>
     </template>
 
-    <EvalTaskModal :open="editOpen" :task="task" @close="editOpen = false" @saved="loadAll" />
+    <EvalTaskModal :open="editOpen" :task="task" @close="editOpen = false" @saved="casesLoadedFor = 0; loadAll()" />
     <ReviewDrawer :open="!!current" mode="eval" :eval-result-id="current?.id" :has-next="drawerIdx < results.length - 1"
                   @close="drawerIdx = -1" @saved="loadResults(); loadTask()" @next="drawerIdx++" />
   </div>
@@ -259,4 +317,6 @@ const runOptions = computed(() => [{ label: '全部批次', value: '' }, ...runs
 .cfg .pre { white-space: pre-wrap; line-height: 1.6; }
 .cfg .ico { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; color: var(--text-3); }
 .pass { margin-left: 6px; }
+.clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pre { white-space: pre-wrap; word-break: break-word; }
 </style>

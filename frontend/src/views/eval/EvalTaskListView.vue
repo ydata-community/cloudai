@@ -41,8 +41,14 @@ function onSaved(id: number) {
 }
 
 async function run(t: any) {
+  if (t.sourceType === 'dataset') {
+    if (!t.caseCount) return toast.warning('还没有评测用例，请先编辑任务上传文档或添加用例')
+    const n = t.caseCount * (t.agents?.length || 1)
+    if (!(await confirm({ title: '执行用例评测', message: `将逐条新建会话调用 Agent 并打分，共 ${n} 次执行，会消耗模型额度。`, okText: '开始执行' }))) return
+  }
   const r = await evalApi.run(t.id)
-  toast.success(r.total ? `已开始评测 ${r.total} 条执行记录` : '没有需要评测的执行记录')
+  if (t.sourceType === 'dataset') toast.success(`已开始执行 ${r.total} 条用例`)
+  else toast.success(r.total ? `已开始评测 ${r.total} 条执行记录` : '没有需要评测的执行记录')
   load()
 }
 async function toggle(t: any) {
@@ -63,7 +69,7 @@ const TRIGGER_ICON: Record<string, any> = { manual: Hand, schedule: CalendarCloc
     <div class="page-head">
       <div>
         <h1 class="page-title">Agent 评测</h1>
-        <div class="page-sub">选择模型、时间、Agent 与执行记录，由评测模型逐个会话复盘执行日志和模型输出，给出得分与回复修改意见。</div>
+        <div class="page-sub">评测 Agent 已有的执行记录，或上传 Excel / PDF / Word 等文档解析成评测用例逐条执行；由评测模型打分，并给出回复修改意见。</div>
       </div>
       <div class="page-actions">
         <button class="btn" @click="load"><RefreshCw :class="{ spin: loading }" /> 刷新</button>
@@ -73,7 +79,7 @@ const TRIGGER_ICON: Record<string, any> = { manual: Hand, schedule: CalendarCloc
     <div class="row" style="margin-bottom: 12px"><SearchInput v-model="q" placeholder="搜索任务名称或描述" width="100%" style="flex: 1" /></div>
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th>评测任务</th><th>Agent / 评测模型</th><th>触发方式</th><th>评测会话</th><th>平均分</th><th>通过率</th><th>最近执行</th><th class="actions">操作</th></tr></thead>
+        <thead><tr><th>评测任务</th><th>Agent / 评测模型</th><th>触发方式</th><th>评测数据</th><th>平均分</th><th>通过率</th><th>最近执行</th><th class="actions">操作</th></tr></thead>
         <tbody>
           <tr v-for="t in rows" :key="t.id" class="clickable" @click="router.push(`/evals/${t.id}`)">
             <td>
@@ -83,7 +89,7 @@ const TRIGGER_ICON: Record<string, any> = { manual: Hand, schedule: CalendarCloc
             <td>
               <div class="small ellipsis" style="max-width: 200px">{{ t.agents.map((a: any) => a.name).join('、') }}</div>
               <div class="mono tiny muted">{{ t.judgeModelRef }}</div>
-              <div v-if="t.replayModelRef" class="tiny muted row" style="gap: 4px"><Repeat style="width: 11px" />重放 {{ t.replayModelRef }}</div>
+              <div v-if="t.replayModelRef" class="tiny muted row" style="gap: 4px"><Repeat style="width: 11px" />{{ t.sourceType === 'dataset' ? '执行' : '重放' }} {{ t.replayModelRef }}</div>
             </td>
             <td>
               <span class="tag tag-round" :class="t.triggerMode === 'manual' ? '' : t.enabled ? 'tag-green' : ''">
@@ -92,7 +98,8 @@ const TRIGGER_ICON: Record<string, any> = { manual: Hand, schedule: CalendarCloc
               <div v-if="t.triggerMode === 'schedule'" class="tiny muted mono">{{ t.cron }}<template v-if="t.enabled"> · 下次 {{ fmtTime(t.nextFireAt, false) }}</template></div>
               <div v-if="t.triggerMode === 'realtime' && t.enabled" class="tiny muted">自 {{ fmtTime(t.realtimeSince, false) }} 起</div>
             </td>
-            <td class="small nowrap">{{ t.sessionCount }}<span v-if="t.annotatedCount" class="tiny muted"> · 已标 {{ t.annotatedCount }}</span></td>
+            <td v-if="t.sourceType === 'dataset'" class="small nowrap">用例 {{ t.caseCount }} 条<div class="tiny muted">已评测 {{ t.sessionCount }}<template v-if="t.annotatedCount"> · 已标 {{ t.annotatedCount }}</template></div></td>
+            <td v-else class="small nowrap">会话 {{ t.sessionCount }}<span v-if="t.annotatedCount" class="tiny muted"> · 已标 {{ t.annotatedCount }}</span></td>
             <td><ScoreBadge :score="t.avgScore" /></td>
             <td class="small">{{ t.passRate == null ? '—' : t.passRate + '%' }}</td>
             <td>

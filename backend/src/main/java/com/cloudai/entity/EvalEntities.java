@@ -27,8 +27,10 @@ public final class EvalEntities {
         private String description;
         @TableField(typeHandler = JsonNodeTypeHandler.class)
         private JsonNode agentIds;
+        /** 评测数据来源：sessions=Agent 执行记录；dataset=评测用例（用户上传文档解析得到，逐条调用 Agent 执行后评测） */
+        private String sourceType;
         private String judgeModelRef;
-        /** 为空：直接评测原会话日志；非空：用该模型重放原会话的用户输入后再评测 */
+        /** sessions：为空直接评测原会话日志，非空用该模型重放原会话的用户输入后再评测；dataset：Agent 执行用例时用的模型，为空用 Agent 自己的模型 */
         @TableField(updateStrategy = FieldStrategy.ALWAYS)
         private String replayModelRef;
         /** {timeMode:all/range/recent, from, to, recentHours, sessionIds:[], keyword, sources:[], statuses:[]} */
@@ -92,6 +94,11 @@ public final class EvalEntities {
         private String sessionModelRef;
         private String judgeModelRef;
         private LocalDateTime sessionLastEventAt;
+        /** 用例评测：对应的评测用例 id（用例之后可能被改或删，内容以 caseData 快照为准） */
+        private Long caseId;
+        /** 用例评测：执行时的用例快照 {seq, input, expected, criteria, source} */
+        @TableField(typeHandler = JsonNodeTypeHandler.class)
+        private JsonNode caseData;
         /** pending/running/success/failed */
         private String status;
         private BigDecimal score;
@@ -110,6 +117,30 @@ public final class EvalEntities {
         private String error;
         private LocalDateTime createdAt;
         private LocalDateTime finishedAt;
+    }
+
+    /** 评测用例：用户上传的 Excel / PDF / Word 等文档解析得到，或手工填写 */
+    @Data
+    @TableName("eval_case")
+    public static class EvalCase {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private String spaceId;
+        private Long taskId;
+        private Integer seq;
+        /** 发给 Agent 的问题 / 指令 */
+        private String input;
+        /** 参考答案 / 期望结果，可为空 */
+        @TableField(updateStrategy = FieldStrategy.ALWAYS)
+        private String expected;
+        /** 这条用例的评分要点，可为空 */
+        @TableField(updateStrategy = FieldStrategy.ALWAYS)
+        private String criteria;
+        /** 来源：文件名（工作表 / 行号）或「手工添加」 */
+        private String source;
+        private LocalDateTime createdAt;
+        @TableField(fill = FieldFill.INSERT_UPDATE)
+        private LocalDateTime updatedAt;
     }
 
     @Data

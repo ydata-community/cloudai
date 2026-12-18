@@ -84,6 +84,10 @@ public class DataSeeder implements ApplicationRunner {
         if (addColumn("schedule_run", "next_check_at", "DATETIME(3) NULL COMMENT '下次检查上游的时间' AFTER dep_state")) {
             jdbc.execute("ALTER TABLE schedule_run ADD KEY idx_dep_check (status, next_check_at)");
         }
+        // 评测支持上传文档解析成评测用例（eval_case 表由 schema.sql 建）
+        addColumn("eval_task", "source_type", "VARCHAR(16) NOT NULL DEFAULT 'sessions' COMMENT '评测数据来源：sessions=Agent 执行记录；dataset=评测用例' AFTER agent_ids");
+        addColumn("eval_result", "case_id", "BIGINT NULL COMMENT '用例评测：评测用例 id' AFTER session_last_event_at");
+        addColumn("eval_result", "case_data", "JSON NULL COMMENT '用例评测：执行时的用例快照' AFTER case_id");
     }
 
     private boolean addColumn(String table, String column, String definition) {

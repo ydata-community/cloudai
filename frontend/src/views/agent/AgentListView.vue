@@ -5,7 +5,7 @@ import {
   Home, Store, RefreshCw, Upload, Plus, Star, User, LayoutList, Folder, ArrowDownUp, Copy, MessageSquare, Layers,
   Pencil, CopyPlus, Download, UserCog, Share2, Archive, Trash2, Sparkles, Plug, Database, Bot, KeyRound, Terminal, ArchiveRestore,
 } from 'lucide-vue-next'
-import { agentApi, type AgentRow } from '@/api/agent'
+import { agentApi, type AgentRow, type ImportResult } from '@/api/agent'
 import { useAuth } from '@/stores/auth'
 import AgentAvatar from '@/components/ui/AgentAvatar.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
@@ -18,6 +18,8 @@ import Empty from '@/components/ui/Empty.vue'
 import CreateAgentModal from '@/components/agent/CreateAgentModal.vue'
 import OwnerModal from '@/components/agent/OwnerModal.vue'
 import ShareAgentModal from '@/components/agent/ShareAgentModal.vue'
+import AgentExportModal from '@/components/agent/AgentExportModal.vue'
+import Modal from '@/components/ui/Modal.vue'
 import { confirm, toast } from '@/components/ui/toast'
 import { copyText, debounce, fmtTime, shortId } from '@/utils/format'
 
@@ -73,13 +75,25 @@ watch(q, debounced)
 watch([tab, group, archived, sort, view], () => { page.value = 1; load() })
 onMounted(() => { load(); loadGroups() })
 
+const exportOpen = ref(false)
+const importing = ref(false)
+const importResult = ref<ImportResult | null>(null)
+
 async function onImport(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
-  const r = await agentApi.import(f)
-  toast.success(`已导入「${r.name}」`)
-  load()
+  importing.value = true
+  try {
+    const r = await agentApi.import(f)
+    // 只有一个 Agent 且没有要手工处理的：轻提示；否则弹出导入结果
+    if (r.agents.length === 1 && !r.warnings.length && !r.created.length) toast.success(`已导入「${r.name}」`)
+    else importResult.value = r
+    load()
+    loadGroups()
+  } finally {
+    importing.value = false
+  }
 }
 
 function menu(a: AgentRow) {
@@ -87,7 +101,7 @@ function menu(a: AgentRow) {
   return [
     { label: '编辑', icon: Pencil, onClick: () => router.push(`/agents/${a.id}`) },
     { label: '复制新建', icon: CopyPlus, disabled: !canEdit, onClick: async () => { const r = await agentApi.copy(a.id); toast.success('已复制'); router.push(`/agents/${r.id}`) } },
-    { label: '导出 Package', icon: Download, onClick: () => window.open(agentApi.exportUrl(a.id)) },
+    { label: '导出 Package（.zip）', icon: Download, onClick: () => window.open(agentApi.exportUrl(a.id)) },
     { label: '变更负责人', icon: UserCog, disabled: !canEdit, onClick: () => (ownerAgent.value = a) },
     { label: '分享智能体', icon: Share2, onClick: () => (shareAgent.value = a) },
     { divider: true, label: '' },
@@ -125,8 +139,9 @@ function copyId(id: string) {
       </div>
       <div class="page-actions">
         <button class="btn" @click="load"><RefreshCw :class="{ spin: loading }" /> 刷新</button>
-        <button class="btn" :disabled="!auth.can('agent:edit')" @click="importEl?.click()"><Upload /> 导入 Package</button>
-        <input ref="importEl" type="file" accept=".json" hidden @change="onImport" />
+        <button class="btn" :disabled="!auth.can('agent:edit') || importing" @click="importEl?.click()"><Upload /> {{ importing ? '导入中…' : '导入 Package' }}</button>
+        <input ref="importEl" type="file" accept=".zip,.json" hidden @change="onImport" />
+        <button class="btn" @click="exportOpen = true"><Download /> 导出 Package</button>
         <button class="btn btn-primary" :disabled="!auth.can('agent:edit')" @click="createOpen = true"><Plus /> 创建 Agent</button>
       </div>
     </div>
@@ -238,6 +253,30 @@ function copyId(id: string) {
     <CreateAgentModal :open="createOpen" :groups="groups" @close="createOpen = false" />
     <OwnerModal :agent="ownerAgent" @close="ownerAgent = null" @done="load" />
     <ShareAgentModal :agent="shareAgent" @close="shareAgent = null" />
+    <AgentExportModal :open="exportOpen" @close="exportOpen = false" />
+    <Modal :open="!!importResult" title="导入完成" :subtitle="importResult ? `导入了 ${importResult.agents.length} 个 Agent` : ''" width="560px" @close="importResult = null">
+      <template v-if="importResult">
+        <div class="ir-sec">
+          <button v-for="a in importResult.agents" :key="a.id" class="ir-agent" @click="importResult = null; router.push(`/agents/${a.id}`)">
+            <span class="ir-name">{{ a.name }}</span>
+            <span class="tiny muted mono">{{ a.identifier }}</span>
+            <span v-if="!a.main" class="tag tag-round">SubAgent</span>
+            <span class="ir-go tiny">打开编辑</span>
+          </button>
+        </div>
+        <div v-if="importResult.created.length" class="ir-sec">
+          <div class="ir-k">同时新建了</div>
+          <ul class="ir-list"><li v-for="c in importResult.created" :key="c">{{ c }}</li></ul>
+        </div>
+        <div v-if="importResult.warnings.length" class="ir-sec">
+          <div class="ir-k warn">需要手工处理（{{ importResult.warnings.length }}）</div>
+          <ul class="ir-list"><li v-for="w in importResult.warnings" :key="w">{{ w }}</li></ul>
+        </div>
+      </template>
+      <template #footer>
+        <button class="btn btn-primary" @click="importResult = null">知道了</button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -258,4 +297,13 @@ tr:hover .name-cell .icon-btn { opacity: 1; }
 .m-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: box-shadow .15s, border-color .15s; }
 .m-card:hover { box-shadow: var(--shadow-md); border-color: var(--primary-soft-2); }
 .m-desc { font-size: 12.5px; color: var(--text-3); min-height: 38px; }
+.ir-sec { margin-bottom: 14px; }
+.ir-sec:last-child { margin-bottom: 0; }
+.ir-k { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+.ir-k.warn { color: var(--orange-text); font-weight: 600; }
+.ir-agent { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; text-align: left; margin-bottom: 6px; }
+.ir-agent:hover { border-color: var(--primary); background: var(--primary-soft); }
+.ir-name { font-weight: 600; font-size: 13px; }
+.ir-go { margin-left: auto; color: var(--primary); }
+.ir-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.8; color: var(--text-2); max-height: 220px; overflow: auto; }
 </style>
