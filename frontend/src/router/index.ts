@@ -6,6 +6,7 @@ import MainLayout from '@/layouts/MainLayout.vue'
 const routes: RouteRecordRaw[] = [
   { path: '/login', component: () => import('@/views/auth/LoginView.vue'), meta: { public: true } },
   { path: '/register', component: () => import('@/views/auth/LoginView.vue'), meta: { public: true, register: true } },
+  { path: '/change-password', component: () => import('@/views/auth/LoginView.vue'), meta: { public: true, changePassword: true } },
   {
     path: '/',
     component: MainLayout,

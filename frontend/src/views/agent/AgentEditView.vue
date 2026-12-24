@@ -304,6 +304,15 @@ function codeLines(b: any) { return (b.code || '').split('\n').length }
               <span class="tag tag-round">重试 {{ cfg.model.retry?.enabled ? cfg.model.retry.times : 0 }} 次</span>
               <SlidersHorizontal class="mc-set" />
             </div>
+            <div class="think-row">
+              <div class="mc-ico"><Brain /></div>
+              <div class="think-main">
+                <div class="bold">显示思考过程</div>
+                <div class="tiny muted">关闭后，会话里不显示推理内容；模型仍会正常思考</div>
+              </div>
+              <span class="think-state" :class="{ on: cfg.model.showThinking }">{{ cfg.model.showThinking ? '已开启' : '已关闭' }}</span>
+              <Switch v-model="cfg.model.showThinking" :disabled="!canEdit" />
+            </div>
             <div class="sub-label" style="margin-top: 14px">运行环境配置</div>
             <div class="form-row">
               <div class="field">
@@ -674,6 +683,10 @@ function codeLines(b: any) { return (b.code || '').split('\n').length }
 .mc-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--purple-soft); color: var(--purple-text); display: flex; align-items: center; justify-content: center; }
 .mc-ico svg { width: 16px; height: 16px; }
 .mc-set { width: 15px; height: 15px; color: var(--text-3); }
+.think-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; }
+.think-main { flex: 1; min-width: 0; }
+.think-state { font-size: 12px; white-space: nowrap; color: var(--text-3); }
+.think-state.on { color: var(--purple-text); }
 .iso { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; white-space: nowrap; }
 .hooks-card { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; flex-wrap: wrap; }
 .hk-ico { width: 15px; height: 15px; color: var(--text-3); }

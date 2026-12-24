@@ -6,6 +6,8 @@ import {
   Check, X, ArrowRight, Loader2, AlertTriangle, UserRound,
 } from 'lucide-vue-next'
 import { useAuth } from '@/stores/auth'
+import { http } from '@/api/http'
+import { toast } from '@/components/ui/toast'
 import PasswordInput from '@/components/ui/PasswordInput.vue'
 import BrandLogo from '@/components/ui/BrandLogo.vue'
 import { initials } from '@/utils/format'
@@ -14,8 +16,9 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 const isRegister = computed(() => !!route.meta.register)
+const isChange = computed(() => !!route.meta.changePassword)
 
-const form = ref({ account: '', username: '', email: '', displayName: '', password: '', password2: '' })
+const form = ref({ account: '', username: '', email: '', displayName: '', password: '', password2: '', oldPassword: '' })
 const loading = ref(false)
 const error = ref('')
 const caps = ref(false)
@@ -64,10 +67,12 @@ const today = computed(() => {
 })
 const title = computed(() => {
   if (isRegister.value) return '创建你的账号'
+  if (isChange.value) return '修改密码'
   return useLast.value && last.value ? `欢迎回来，${last.value.displayName}` : '登录 CloudAI'
 })
 const subtitle = computed(() => {
   if (isRegister.value) return '登记邮箱与用户名即可开始，首位注册用户将成为系统管理员'
+  if (isChange.value) return '验证账号和原密码后，设置新密码'
   return useLast.value && last.value ? period.value.tip : '使用用户名或邮箱登录'
 })
 
@@ -86,6 +91,8 @@ const strength = computed(() => {
   return { level: 3, label: '强' }
 })
 const matched = computed(() => !!form.value.password2 && form.value.password === form.value.password2)
+// 修改密码：新密码不能与原密码相同（改密模式下 form.password 是新密码）
+const sameAsOld = computed(() => isChange.value && !!form.value.password && form.value.password === form.value.oldPassword)
 
 async function submit() {
   error.value = ''
@@ -94,12 +101,24 @@ async function submit() {
     if (!f.username || !f.email || !f.displayName || !f.password) return (error.value = '请完整填写注册信息')
     if (f.password.length < 6) return (error.value = '密码至少 6 位')
     if (f.password !== f.password2) return (error.value = '两次输入的密码不一致')
+  } else if (isChange.value) {
+    if (!f.account || !f.oldPassword || !f.password || !f.password2) return (error.value = '请完整填写账号与密码')
+    if (f.password.length < 6) return (error.value = '新密码至少 6 位')
+    if (f.password === f.oldPassword) return (error.value = '新密码不能与原密码相同')
+    if (f.password !== f.password2) return (error.value = '两次输入的新密码不一致')
   } else if (!f.account || !f.password) return (error.value = '请输入账号和密码')
   loading.value = true
   try {
     if (isRegister.value) {
       await auth.register({ username: f.username, email: f.email, displayName: f.displayName, password: f.password })
       saveLast(f.username)
+    } else if (isChange.value) {
+      // 未登录时改密：走不需要 token 的接口；失败原因显示在表单里，不弹全局提示
+      await http.put('/auth/change-password', { account: f.account, oldPassword: f.oldPassword, newPassword: f.password }, { silent: true })
+      toast.success('密码已修改，请用新密码登录')
+      // 回到登录页：账号保留，密码栏由下面的 watch 清空
+      await router.replace('/login')
+      return
     } else {
       await auth.login(f.account, f.password)
       saveLast(f.account)
@@ -111,7 +130,12 @@ async function submit() {
     loading.value = false
   }
 }
-watch(isRegister, () => { error.value = ''; caps.value = false; form.value.password = ''; form.value.password2 = '' })
+watch([isRegister, isChange], ([reg, chg]) => {
+  error.value = ''; caps.value = false; form.value.password = ''; form.value.password2 = ''; form.value.oldPassword = ''
+  // 回到登录页时，界面显示的账号必须就是会提交的账号。表单里的账号不是记住的那个（比如刚给另一个账号改完密码），
+  // 就显示账号输入框而不是「欢迎回来」卡片，否则会出现显示 A、实际登录 B
+  if (!reg && !chg && last.value && form.value.account.toLowerCase() !== last.value.account.toLowerCase()) useLast.value = false
+})
 
 // ---------------- 左侧能力轮播 ----------------
 const features = [
@@ -210,6 +234,41 @@ onUnmounted(() => { clearInterval(rot); clearInterval(clock) })
           </div>
         </template>
 
+        <template v-else-if="isChange">
+          <div class="field">
+            <label>用户名 / 邮箱</label>
+            <div class="input-group"><User /><input v-model.trim="form.account" class="input" placeholder="用户名或邮箱" autocomplete="username" autofocus /></div>
+          </div>
+          <div class="field">
+            <label>原密码</label>
+            <PasswordInput v-model="form.oldPassword" size="lg" has-prefix placeholder="当前密码" autocomplete="current-password" @caps="caps = $event">
+              <template #prefix><Lock /></template>
+            </PasswordInput>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>新密码 <span class="req">*</span></label>
+              <PasswordInput v-model="form.password" size="lg" has-prefix placeholder="至少 6 位" autocomplete="new-password" @caps="caps = $event">
+                <template #prefix><Lock /></template>
+              </PasswordInput>
+              <div class="meter" :class="['l' + strength.level, { dup: sameAsOld }]">
+                <span /><span /><span />
+                <em>{{ sameAsOld ? '不能与原密码相同' : strength.label ? `强度：${strength.label}` : '建议混合多种字符' }}</em>
+              </div>
+            </div>
+            <div class="field">
+              <label>确认新密码 <span class="req">*</span></label>
+              <PasswordInput v-model="form.password2" size="lg" has-prefix placeholder="再输入一次" autocomplete="new-password" @caps="caps = $event">
+                <template #prefix><Lock /></template>
+              </PasswordInput>
+              <div v-if="form.password2" class="match" :class="{ ok: matched }">
+                <Check v-if="matched" /><X v-else /> {{ matched ? '两次输入一致' : '两次输入不一致' }}
+              </div>
+              <div v-else class="match placeholder">点击右侧图标可查看密码</div>
+            </div>
+          </div>
+        </template>
+
         <template v-else>
           <div v-if="useLast && last" class="who">
             <span class="who-avatar">{{ initials(last.displayName) }}</span>
@@ -224,7 +283,7 @@ onUnmounted(() => { clearInterval(rot); clearInterval(clock) })
             <div class="input-group"><User /><input v-model.trim="form.account" class="input" placeholder="用户名或邮箱" autocomplete="username" autofocus /></div>
           </div>
           <div class="field">
-            <label>密码</label>
+            <label>密码<button type="button" class="label-link" @click="router.push('/change-password')">修改密码</button></label>
             <PasswordInput v-model="form.password" size="lg" has-prefix placeholder="密码" autocomplete="current-password" :autofocus="useLast" @caps="caps = $event">
               <template #prefix><Lock /></template>
             </PasswordInput>
@@ -236,11 +295,12 @@ onUnmounted(() => { clearInterval(rot); clearInterval(clock) })
         <div v-if="error" class="notice notice-danger" style="margin-bottom: 12px">{{ error }}</div>
         <button class="submit" :disabled="loading" type="submit">
           <Loader2 v-if="loading" class="spin" />
-          <span>{{ loading ? '请稍候…' : isRegister ? '注册并进入' : '登录' }}</span>
+          <span>{{ loading ? '请稍候…' : isRegister ? '注册并进入' : isChange ? '确认修改' : '登录' }}</span>
           <ArrowRight v-if="!loading" class="arrow" />
         </button>
         <div class="switch">
           <template v-if="isRegister">已有账号？<RouterLink to="/login">去登录</RouterLink></template>
+          <template v-else-if="isChange">已有账号？<RouterLink to="/login">去登录</RouterLink></template>
           <template v-else>还没有账号？<RouterLink to="/register">注册</RouterLink></template>
         </div>
       </form>
@@ -352,6 +412,9 @@ onUnmounted(() => { clearInterval(rot); clearInterval(clock) })
 .meter.l1 em { color: var(--red-text); }
 .meter.l2 em { color: var(--orange-text); }
 .meter.l3 em { color: var(--green-text); }
+.meter.dup em { color: var(--red-text); }
+.label-link { margin-left: auto; border: none; background: transparent; color: var(--primary-text); font-size: 12.5px; font-weight: 500; cursor: pointer; padding: 0; }
+.label-link:hover { text-decoration: underline; }
 .match { display: flex; align-items: center; gap: 4px; height: 16px; font-size: 11.5px; color: var(--red-text); }
 .match.ok { color: var(--green-text); }
 .match.placeholder { color: var(--text-4); }

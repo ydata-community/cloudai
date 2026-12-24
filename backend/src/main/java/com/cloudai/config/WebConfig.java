@@ -19,6 +19,8 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/api/auth/login",
                         "/api/auth/register",
+                        // 登录页修改密码：靠账号 + 原密码校验，不需要 token
+                        "/api/auth/change-password",
                         "/api/public/**",
                         "/api/webhooks/**"
                 );

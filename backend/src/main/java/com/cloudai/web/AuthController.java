@@ -106,6 +106,50 @@ public class AuthController {
         return R.ok(u);
     }
 
+    @Data
+    public static class PasswordReq {
+        @NotBlank(message = "请输入原密码") private String oldPassword;
+        @NotBlank(message = "请输入新密码") @Size(min = 6, max = 64, message = "密码至少 6 位") private String newPassword;
+    }
+
+    /** 修改自己的密码：校验原密码，新密码不能与原密码相同。登录 token 无状态，改完后其他设备上的登录不受影响 */
+    @PutMapping("/password")
+    public R<Void> changePassword(@Valid @RequestBody PasswordReq req) {
+        long userId = UserContext.userId();
+        User u = userMapper.selectById(userId);
+        if (u == null) throw new BizException(401, "账号不存在");
+        BizException.check(encoder.matches(req.oldPassword, u.getPasswordHash()), "原密码错误");
+        BizException.check(!encoder.matches(req.newPassword, u.getPasswordHash()), "新密码不能与原密码相同");
+        savePassword(userId, req.newPassword);
+        return R.ok();
+    }
+
+    @Data
+    public static class ChangePasswordReq {
+        @NotBlank(message = "请输入账号") private String account;
+        @NotBlank(message = "请输入原密码") private String oldPassword;
+        @NotBlank(message = "请输入新密码") @Size(min = 6, max = 64, message = "密码至少 6 位") private String newPassword;
+    }
+
+    /** 登录页修改密码（未登录，无需 token）：账号 + 原密码 + 新密码。不签发 token，改完需重新登录 */
+    @PutMapping("/change-password")
+    public R<Void> changePasswordByAccount(@Valid @RequestBody ChangePasswordReq req) {
+        User u = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                .eq(User::getUsername, req.account).or().eq(User::getEmail, req.account.toLowerCase()));
+        // 与登录一致：账号不存在和原密码错误返回同一提示，不暴露账号是否存在
+        if (u == null || !encoder.matches(req.oldPassword, u.getPasswordHash())) throw new BizException("账号或密码错误");
+        BizException.check("active".equals(u.getStatus()), "账号已停用");
+        BizException.check(!encoder.matches(req.newPassword, u.getPasswordHash()), "新密码不能与原密码相同");
+        savePassword(u.getId(), req.newPassword);
+        return R.ok();
+    }
+
+    /** 只更新密码列，不碰其他字段 */
+    private void savePassword(long userId, String newPassword) {
+        userMapper.update(null, new LambdaUpdateWrapper<User>()
+                .eq(User::getId, userId).set(User::getPasswordHash, encoder.encode(newPassword)));
+    }
+
     /** 外观设置（明暗、配色、导航）：跟着账号走。内容结构由前端定义，这里只限制大小 */
     @GetMapping("/prefs")
     @SuppressWarnings("unchecked")

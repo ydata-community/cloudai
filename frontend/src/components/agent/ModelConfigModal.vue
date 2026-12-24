@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ExternalLink, Route, RefreshCw, Brain, Plus, Trash2, HelpCircle } from 'lucide-vue-next'
+import { ExternalLink, Route, RefreshCw, Plus, Trash2, HelpCircle } from 'lucide-vue-next'
 import Modal from '@/components/ui/Modal.vue'
 import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
@@ -16,6 +16,7 @@ watch(() => props.open, (v) => {
       primary: src.primary || '',
       fallbacks: [...(src.fallbacks || [])],
       retry: { enabled: true, times: 3, baseDelay: 5, maxDelay: 60, ...(src.retry || {}) },
+      // 开关已挪到 Agent 配置页；这里原样带回，避免在弹窗里保存时把它重置
       showThinking: !!src.showThinking,
     }
   }
@@ -57,8 +58,6 @@ function save() {
       <div class="field"><label>基础延迟 (秒)</label><input v-model.number="m.retry.baseDelay" type="number" min="1" class="input" /></div>
       <div class="field"><label>最大延迟 (秒)</label><input v-model.number="m.retry.maxDelay" type="number" min="1" class="input" /></div>
     </div>
-    <hr class="divider" />
-    <div class="blk-title"><Brain class="bt-ico" /> 展示思考过程 <HelpCircle class="q" title="模型返回推理内容时在会话中展示" /><span class="spacer" /><Switch v-model="m.showThinking" /></div>
     <template #footer>
       <button class="btn" @click="emit('close')">取消</button>
       <button class="btn btn-primary" @click="save">保存应用</button>

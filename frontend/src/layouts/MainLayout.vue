@@ -13,6 +13,7 @@ import BrandLogo from '@/components/ui/BrandLogo.vue'
 import Modal from '@/components/ui/Modal.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import AppearanceDrawer from '@/components/layout/AppearanceDrawer.vue'
+import ChangePasswordModal from '@/components/auth/ChangePasswordModal.vue'
 import { http } from '@/api/http'
 import { toast } from '@/components/ui/toast'
 
@@ -89,6 +90,7 @@ const spaceBtn = ref<HTMLElement | null>(null)
 const userOpen = ref(false)
 const userBtn = ref<HTMLElement | null>(null)
 const createOpen = ref(false)
+const pwdOpen = ref(false)
 const newSpace = ref({ name: '', description: '' })
 const viewKey = ref(0)
 
@@ -230,6 +232,7 @@ watch(() => auth.spaceId, () => auth.loadSpaces())
       </div>
       <div class="pop-divider" />
       <div class="pop-item" @click="userOpen = false; appearanceOpen = true"><Palette class="pop-ico" /> 主题设置</div>
+      <div class="pop-item" @click="userOpen = false; pwdOpen = true"><KeyRound class="pop-ico" /> 修改密码</div>
       <div class="pop-item danger" @click="logout"><LogOut class="pop-ico" /> 退出登录</div>
     </Popover>
 
@@ -266,6 +269,7 @@ watch(() => auth.spaceId, () => auth.loadSpaces())
       </template>
     </Modal>
     <AppearanceDrawer :open="appearanceOpen" @close="appearanceOpen = false" />
+    <ChangePasswordModal :open="pwdOpen" @close="pwdOpen = false" />
   </div>
 </template>
 
